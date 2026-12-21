@@ -61,8 +61,8 @@ def get_undirected_iso(bpa, bpb):
     :param bpb: LW edge code
     :type bpb: str 
 
-    :return: isostericty value
-    :rtype float
+    :return: isostericity value
+    :rtype: float
 
     """
     bpa = bpa.upper()

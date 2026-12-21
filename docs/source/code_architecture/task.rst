@@ -72,14 +72,14 @@ Once created, tasks can be saved and loaded seamlessly, such that we the followi
     Task was found and not overwritten
 
 Observe that on second call, the computations were not run a second time.
-Moreover, for the set of proposed tasks (available in the ``rnaglib.task.TASKS`` variable), we host precomputed tasks on Zenodo. ::
+Moreover, for the set of proposed tasks (available in the ``rnaglib.tasks.TASKS`` variable), we host precomputed tasks on Zenodo. ::
 
     >>> from rnaglib.tasks import BindingSite
     >>> task_site = BindingSite(root='my_root')
     Downloading task dataset from Zenodo...
     Done
 
-Users can access our tasks by id, using ``rnaglib.task.get_task`` small function.
+Users can access our tasks by id, using the ``rnaglib.tasks.get_task`` function.
 
 
 Using a Task

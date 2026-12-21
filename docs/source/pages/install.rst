@@ -1,16 +1,17 @@
 Installation
 ------------
 
+``rnaglib`` requires Python ``>=3.10``. PyTorch and PyTorch Geometric (``torch_geometric``) are installed automatically as core dependencies.
 
-PyPi Install
-~~~~~~~~~~~~~~~~
+PyPI Install
+~~~~~~~~~~~~
 
 ::
 
     $ pip install rnaglib
 
 Latest version
-~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~
 
 ::
 
@@ -18,11 +19,15 @@ Latest version
     $ cd rnaglib
     $ pip install .
 
+Optional dependencies
+~~~~~~~~~~~~~~~~~~~~~
 
+* **Annotating local mmCIF/PDB files** with ``fr3d-python``::
 
-.. warning::
+    $ pip install git+https://github.com/cgoliver/fr3d-python.git
 
-        RNAglib does not install downstream deep learning frameworks which you may need for model training and data loading.
-        See installation instructions for `dgl <https://dgl.ai/>`_ and `pytorch-geometric <https://pytorch-geometric.readthedocs.io/>`_.
+* **DGL backend** (optional; PyTorch Geometric is the default)::
 
-        
+    $ pip install dgl
+
+* **Sequence and structure similarity splitting** (``CDHitComputer``, ``StructureDistanceComputer``) requires ``cd-hit`` and ``USalign`` / ``RNAalign`` executables on your ``PATH`` (see ``install_dependencies.sh``).

@@ -34,7 +34,7 @@ This is the general formulation of the transform, from which specific Transforms
 
 
 Annotation Transforms
---------------------
+---------------------
 
 These transforms update the information stored in an RNA dictionary.
 
@@ -49,7 +49,7 @@ These transforms update the information stored in an RNA dictionary.
     SecondaryStructureTransform
     SmallMoleculeBindingTransform
     RBPTransform
-    ProteinContentAnnotator
+    BiologicalModificationAnnotator
     AnnotatorFromDict
     DummyAnnotator
     CifMetadata
@@ -99,11 +99,13 @@ These transforms convert a raw RNA into a geometric representation such as graph
 .. autosummary::
     :toctree: generated/
 
-    Representation 
+    Representation
     SequenceRepresentation
     GraphRepresentation
+    GVPGraphRepresentation
+    DistographRepresentation
     PointCloudRepresentation
-    VoxelRepresentation 
+    VoxelRepresentation
     RingRepresentation
 
 Featurizers

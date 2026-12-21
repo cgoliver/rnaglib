@@ -19,18 +19,20 @@ The first step is to add an annotation to the RNAs such that the necessary infor
     class MyTransform(Transform):
         name = 'MY_FEAT'
         encoder = OneHotEncoder({'A': 0, 'B': 1, 'C': 2})
+
         def forward(self, data: dict):
             g = data['rna']
             feat = {n: random.choice(['A', 'B', 'C']) for n in g.nodes()}
             nx.set_node_attributes(g, feat, self.name)
+            return data
 
 
 .. hint::
 
-    We optionally define the ``name`` and ``encoder`` fields which can be used by :class:`~rnaglib.data_loading.features.FeatureEncoder` objects to cast raw annotations into tensor representations for deep learning.
+    We optionally define the ``name`` and ``encoder`` fields which can be used by :class:`~rnaglib.transforms.FeaturesComputer` objects to cast raw annotations into tensor representations for deep learning.
 
 
-Now we pass ``MyTransform`` to the dataset construction in the ``pre_transform`` field. During dataset construction (i.e. this happens only once), the transform is applied to each RNA item. In this case, that ensures that each RNA graph's nodes will have tdata in the ``'MY_FEAT'`` field. 
+Now we pass ``MyTransform`` to the dataset construction via the ``transforms`` argument. Whenever a dataset item is fetched by ``__getitem__()``, the transform is applied so each RNA graph's nodes have data in the ``'MY_FEAT'`` field. 
 
 .. code-block:: python
 
@@ -53,7 +55,7 @@ Now you can access the node attribute you defined over all the RNAs. If you pass
 Using existing and custom annotations as features for ML tasks
 -----------------------------------------------------------------
 
-The :class:`~rnaglib.data_loading.features.FeaturesComputer` class allows us to cast annotations present in the RNAs,
+The :class:`~rnaglib.transforms.FeaturesComputer` class allows us to cast annotations present in the RNAs,
 such as any of the available ones in :doc:`the annotation reference <../data_reference/rna_ref>`,
 or those added by the user as above into tensors for machine learning.
 

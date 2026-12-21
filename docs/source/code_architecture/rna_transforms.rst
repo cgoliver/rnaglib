@@ -162,8 +162,9 @@ The new ``rnas`` list will contain only the RNAs that have fewer than 50 residue
 
 Partitions : ::
 
-    >>> t = ChainSplit()
-    >>> t(dset)
+    >>> from rnaglib.transforms import ChainSplitTransform
+    >>> t = ChainSplitTransform()
+    >>> chains = list(t(dset))
 
 Now instead of the dataset containing a list of RNAs that can each have multiple chains, the new list will contain possibly more entries but each entry only consists of a single chain.
 
@@ -204,7 +205,7 @@ For this reason, we have added those Transforms in the RNADataset constructor, a
 
 The features computer and representation stay exposed and can therefore be modified on the fly. ::
 
-    >>> dset.features_computer.add_feature('alpha')
+    >>> dset.features_computer.add_feature('protein_binding')
     >>> dset[0]
     {'rna':..., 'graph_path': ..., 'cif_path': ...,
      'graph': Data(x=[21, 5], edge_index=[2, 58], edge_attr=[58], y=[21])}

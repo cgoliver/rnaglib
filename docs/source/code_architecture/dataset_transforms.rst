@@ -40,7 +40,7 @@ The generic class to do so is the ``DistanceComputer``, used as follow: ::
 One can compute additional distances, resulting in extra keys in the dataset.distance dictionnary: ::
 
     >>> from rnaglib.dataset_transforms import StructureDistanceComputer
-    >>> dataset = StructureDistanceComputername(name="USalign")(dataset)
+    >>> dataset = StructureDistanceComputer(name="USalign")(dataset)
     >>> dataset.distances
     {'cd_hit': array([[0., 1., 1.],
             [1., 0., 1.],

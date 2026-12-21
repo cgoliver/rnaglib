@@ -39,7 +39,7 @@ copyright = "2021, Vincent Mallet et al."
 author = "Vincent Mallet, Carlos Oliver, Jonathan Broadbent, William L. Hamilton, Jerome Waldispuhl"
 
 # The full version, including alpha/beta/rc tags
-release = "0.0.1"
+release = rnaglib.__version__
 
 
 # -- General configuration ---------------------------------------------------
@@ -82,7 +82,7 @@ autodoc_member_order = "bysource"
 # a list of builtin themes.
 #
 html_theme = "nature"
-html_logo = "https://jwgitlab.cs.mcgill.ca/cgoliver/rnaglib/-/raw/zenodo/images/rgl.png"
+html_logo = "https://raw.githubusercontent.com/cgoliver/rnaglib/master/images/rgl.png"
 html_sidebars = {
     "**": ["globaltoc.html", "relations.html", "sourcelink.html", "searchbox.html"]
 }

@@ -9,20 +9,20 @@
 Everything you need to train and evaluate a model is built on 3 basic
 ingredients:
 
-1. A ``rnaglib.Task`` object with holds all the relevant data, splits and
+1. A ``rnaglib.tasks.Task`` object which holds all the relevant data, splits and
    functionality.
-2. A ``rnaglib.Representation`` object which converts raw RNAs to tensor
+2. A ``rnaglib.transforms.Representation`` object which converts raw RNAs to tensor
    formats.
-3. A model of your choosing, though we provide a basic one to get started
-   ``rnaglib.learning.PyGmodel``
+3. A model of your choosing, though we provide a basic one to get started:
+   ``rnaglib.learning.task_models.PygModel``.
 
 ```python
 from rnaglib.tasks import get_task
 from rnaglib.transforms import GraphRepresentation
 from rnaglib.learning.task_models import PygModel
 
-# Load task, representation, and get loaders task = get_task(root="my_root",
-task_id="rna_cm")
+# Load task, representation, and get loaders
+task = get_task(root="my_root", task_id="rna_cm")
 model = PygModel.from_task(task)
 pyg_rep = GraphRepresentation(framework="pyg")
 
@@ -53,23 +53,25 @@ This is an example of adding [RNAFM](https://arxiv.org/abs/2204.00300) embedding
 
 ```python
 from rnaglib.tasks import RNAGo
-from rnaglib.transforms import RNAFMTransform
+from rnaglib.transforms import GraphRepresentation, RNAFMTransform
+from rnaglib.learning.task_models import PygModel
 
 # Take out the ingredients
 task = RNAGo(root="go")
 tr = RNAFMTransform()
 pyg_rep = GraphRepresentation(framework="pyg")
-model = PygModel.from_task(task, num_node_features=644)
 
 task.add_feature(tr)
 task.add_representation(pyg_rep)
+train_loader, val_loader, test_loader = task.get_split_loaders(batch_size=8)
+
+model = PygModel.from_task(task, num_node_features=644)
 
 for batch in train_loader:
     batch = batch['graph'].to(model.device)
     output = model(batch)
 
 test_metrics = model.evaluate(task, split='test')
-
 ```
 
 Since the RNAFM embeddings have 640 dimensions, and the nucleotide tensor is 4

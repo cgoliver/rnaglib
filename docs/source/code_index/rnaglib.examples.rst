@@ -1,102 +1,73 @@
 rnaglib.examples
-========================
+================
 
-Protein Binding
---------------------------------------
+Protein Binding (Minimal PyG Example)
+-------------------------------------
 
-
-This script just shows a first very basic example : learn binding protein preference from the nucleotide types and the graph structure
-
-To do so, we choose our data, create a data loader around it, build a RGCN model and train it.
+This script (also installed as the ``rnaglib_first`` CLI command) trains a PyTorch Geometric RGCN to predict protein-binding nucleotides from nucleotide identity and 2.5D graph structure on the debug dataset.
 
 .. code-block:: python
 
-    from rnaglib.learning import models, learn
+    from torch.utils.data import DataLoader
     from rnaglib.dataset import RNADataset
-    from rnaglib.transforms import FeaturesComputer
-    from rnaglib.dataset_transforms import get_loader
+    from rnaglib.dataset_transforms import Collater, RandomSplitter
+    from rnaglib.learning.task_models import PygModel
+    from rnaglib.transforms import FeaturesComputer, GraphRepresentation
+
+    features_computer = FeaturesComputer(
+        nt_features="nt_code",
+        nt_targets="protein_binding",
+    )
+    graph_rep = GraphRepresentation(framework="pyg")
+    dataset = RNADataset(
+        debug=True,
+        features_computer=features_computer,
+        representations=[graph_rep],
+    )
+
+    train_idx, val_idx, _ = RandomSplitter()(dataset)
+    train_ds = dataset.subset(train_idx)
+    val_ds = dataset.subset(val_idx)
+
+    collater = Collater(dataset)
+    train_loader = DataLoader(train_ds, batch_size=4, shuffle=True, collate_fn=collater)
+    val_loader = DataLoader(val_ds, batch_size=4, shuffle=False, collate_fn=collater)
+
+    model = PygModel(
+        num_node_features=features_computer.input_dim,
+        num_classes=2,
+        graph_level=False,
+    )
+    model.configure_training(learning_rate=1e-3)
+
+    for epoch in range(2):
+        model.train()
+        for batch in train_loader:
+            graph = batch["graph"].to(model.device)
+            model.optimizer.zero_grad()
+            loss = model.compute_loss(model(graph), graph.y)
+            loss.backward()
+            model.optimizer.step()
+        val_loss, _, _, _ = model.inference(val_loader)
+        print(f"Epoch {epoch}: val_loss={val_loss:.4f}")
 
 
-    # Choose the features and targets to use
-    features_computer = FeaturesComputer(nt_features='nt_code', nt_targets='binding_protein')
-    supervised_dataset = RNADataset(features_computer=features_computer)
-    train_loader, validation_loader, test_loader = get_loader(dataset=supervised_dataset).get_data()
+Benchmark Task Example
+----------------------
 
-    # Define a model, we first embed our data in 10 dimensions, and then add one classification
-    input_dim, target_dim = features_computer.input_dim, features_computer.output_dim
-    embedder_model = models.Embedder(dims=[10, 10], infeatures_dim=input_dim)
-    classifier_model = models.Classifier(embedder=embedder_model, classif_dims=[target_dim])
-
-    # Finally get the training going
-    optimizer = torch.optim.Adam(classifier_model.parameters(), lr=0.001)
-    learn.train_supervised(model=classifier_model,
-                           optimizer=optimizer,
-                           train_loader=train_loader)
-
-
-Small Molecule Binding
----------------------------------------
-
-This script shows a second more complicated example : learn binding protein preferences as well as small molecules binding from the nucleotide types and the graph structure
-We also add a pretraining phase based on the R_graphlets kernel
+For full benchmark evaluation, use one of the built-in tasks in :mod:`rnaglib.tasks`:
 
 .. code-block:: python
 
-    from rnaglib.learning import models, learn
-    from rnaglib.data_transforms import graphloader
-    from rnaglib.benchmark import evaluate
-    from rnaglib.kernels import node_sim
+    from rnaglib.tasks import ChemicalModification
+    from rnaglib.transforms import GraphRepresentation
+    from rnaglib.learning.task_models import PygModel
 
-    # Choose the data, features and targets to use
-    node_features = ['nt_code']
-    node_target = ['binding_protein']
+    task = ChemicalModification(root="my_root", debug=True, precomputed=False)
+    task.add_representation(GraphRepresentation(framework="pyg"))
+    task.get_split_loaders(batch_size=8)
 
-    ###### Unsupervised phase : ######
-    # Choose the data and kernel to use for pretraining
-    print('Starting to pretrain the network')
-    node_sim_func = node_sim.SimFunctionNode(method='R_graphlets', depth=2)
-    unsupervised_dataset = loader.UnsupervisedDataset(node_simfunc=node_sim_func,
-                                                      node_features=node_features)
-    train_loader = loader.Loader(dataset=unsupervised_dataset, split=False,
-                                 num_workers=0, max_size_kernel=100).get_data()
-
-    # Then choose the embedder model and pre_train it, we dump a version of this pretrained model
-    embedder_model = models.Embedder(infeatures_dim=unsupervised_dataset.input_dim,
-                                     dims=[64, 64])
-    optimizer = torch.optim.Adam(embedder_model.parameters())
-    learn.pretrain_unsupervised(model=embedder_model,
-                                optimizer=optimizer,
-                                train_loader=train_loader,
-                                learning_routine=learn.LearningRoutine(num_epochs=10),
-                                rec_params={"similarity": True, "normalize": False, "use_graph": True, "hops": 2})
-    # torch.save(embedder_model.state_dict(), 'pretrained_model.pth')
-    print()
-
-    ###### Now the supervised phase : ######
-    print('We have finished pretraining the network, let us fine tune it')
-    # GET THE DATA GOING, we want to use precise data splits to be able to use the benchmark.
-    train_split, test_split = evaluate.get_task_split(node_target=node_target)
-    supervised_train_dataset = loader.SupervisedDataset(node_features=node_features,
-                                                        redundancy='NR',
-                                                        node_target=node_target,
-                                                        all_graphs=train_split)
-    train_loader = loader.Loader(dataset=supervised_train_dataset, split=False).get_data()
-
-    # Define a model and train it :
-    # We first embed our data in 64 dimensions, using the pretrained embedder and then add one classification
-    # Then get the training going
-    classifier_model = models.Classifier(embedder=embedder_model, classif_dims=[supervised_train_dataset.output_dim])
-    optimizer = torch.optim.Adam(classifier_model.parameters(), lr=0.001)
-    learn.train_supervised(model=classifier_model,
-                           optimizer=optimizer,
-                           train_loader=train_loader,
-                           learning_routine=learn.LearningRoutine(num_epochs=10))
-
-    # torch.save(classifier_model.state_dict(), 'final_model.pth')
-    # embedder_model = models.Embedder(infeatures_dim=4, dims=[64, 64])
-    # classifier_model = models.Classifier(embedder=embedder_model, classif_dims=[1])
-    # classifier_model.load_state_dict(torch.load('final_model.pth'))
-
-    # Get a benchmark performance on the official uncontaminated test set :
-    metric = evaluate.get_performance(node_target=node_target, node_features=node_features, model=classifier_model)
-    print('We get a performance of :', metric)
+    model = PygModel.from_task(task)
+    model.train_model(task, epochs=5)
+    test_metrics = model.evaluate(task, split="test")
+    print(test_metrics)

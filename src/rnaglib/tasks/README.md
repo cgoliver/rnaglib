@@ -9,12 +9,12 @@ Those tasks include:
 
 Each task definition is found in its named directory: 
 * [RNA_CM](./RNA_CM)
-* [RNA_GO](./RNA_IF)
+* [RNA_GO](./RNA_GO)
 * [RNA_IF](./RNA_IF)
-* [RNA_Ligands](./RNA_Ligands)
+* [RNA_Ligand](./RNA_Ligand)
 * [RNA_Prot](./RNA_Prot)
-* [RNA_Site](./RNA_IF)
-* [RNA_VS](./RNA_IF)
+* [RNA_Site](./RNA_Site)
+* [RNA_VS](./RNA_VS)
 
 Each contains a brief description as well as a `demo.py` script which trains a simple model on the task and outputs 
 relevant metrics. More tutorials can be found in the online documentation ([**rnaglib.org**](https://rnaglib.org)).
@@ -31,12 +31,12 @@ Below, we provide two small tutorials :
 Everything you need to train and evaluate a model is built on 3 basic
 ingredients:
 
-1. A ``rnaglib.Task`` object with holds all the relevant data, splits and
+1. A ``rnaglib.tasks.Task`` object which holds all the relevant data, splits and
    functionality.
-2. A ``rnaglib.Representation`` object which converts raw RNAs to tensor
+2. A ``rnaglib.transforms.Representation`` object which converts raw RNAs to tensor
    formats.
-3. A model of your choosing, though we provide a basic one to get started
-   ``rnaglib.learning.PyGmodel``
+3. A model of your choosing, though we provide a basic one to get started:
+   ``rnaglib.learning.task_models.PygModel``.
 
 ```python
 from rnaglib.tasks import ChemicalModification
@@ -74,7 +74,8 @@ This is an example of adding [RNAFM](https://arxiv.org/abs/2204.00300) embedding
 
 ```python
 from rnaglib.tasks import RNAGo
-from rnaglib.transforms import RNAFMTransform
+from rnaglib.transforms import GraphRepresentation, RNAFMTransform
+from rnaglib.learning.task_models import PygModel
 
 # Take out the ingredients
 task = RNAGo(root="go")
@@ -82,6 +83,7 @@ tr = RNAFMTransform()
 pyg_rep = GraphRepresentation(framework="pyg")
 task.add_feature(tr)
 task.add_representation(pyg_rep)
+train_loader, val_loader, test_loader = task.get_split_loaders(batch_size=8)
 
 model = PygModel.from_task(task, num_node_features=644)
 
@@ -90,7 +92,6 @@ for batch in train_loader:
     output = model(batch)
 
 test_metrics = model.evaluate(task, split='test')
-
 ```
 
 Since the RNAFM embeddings have 640 dimensions, and the nucleotide tensor is 4
@@ -111,78 +112,71 @@ class TutorialTask(ResidueClassificationTask):
 input_var = "nt_code" # if sequence information should be used. 
 target_var = 'binding_ion'  # for example
 ```
-3.) Next, you can define a splitter you want to use for your task. This can always be overwritten at instantiation. You can chose any available splitter object, write your own splitter object and call it here, or simply have the default_splitter return three lists of indices.
+3.) Next, you can define a splitter you want to use for your task. This can always be overwritten at instantiation. You can choose any available splitter object, write your own splitter object and call it here, or simply have `default_splitter` return a `Splitter` instance.
 
 ```python
+    @property
     def default_splitter(self):
         return RandomSplitter()
 ```
 
 
-4.) In the simplest case, you just need to include the code to create the dataset and your new task is ready to go.
+4.) In the simplest case, you just need to implement `process()` to create the task's `RNADataset` and `get_task_vars()` to define its `FeaturesComputer`.
 
 ```python
-def process(self):
-    dataset = RNADataset()
-    return dataset
+    def process(self):
+        return RNADataset(debug=self.debug)
+
+    def get_task_vars(self):
+        return FeaturesComputer(nt_features=self.input_var, nt_targets=self.target_var)
 ```
 
-5.) However, you may want your dataset to contain only a selection of RNA structures or you may want to use a node label not available in the base dataset or you may want to include only certain nucleotides with specific properties. In this case `rna_filter` andor `annotator` andor `nt_filter`  can be passed to `RNADataset`.
-
-For example:
-- `rna_filter=lambda x: x.graph['pdbid'][0] in rnas_keep` where rnas_keep is a list of pdbids that you want your dataset to contain.
-- `annotator=self._annotator`
-
-A simple annotator could add a dummy variable to each node:
+5.) You can also filter or annotate RNAs inside `process()` using transforms from `rnaglib.transforms` (such as `ResidueAttributeFilter`, `SizeFilter`, `PDBIDNameTransform`, or a custom `AnnotationTransform`):
 
 ```python
-
 from networkx import set_node_attributes
+from rnaglib.transforms import AnnotationTransform
 
-   def _annotator(self, x):
-        dummy = {
-            node: 1
-            for node, nodedata in x.nodes.items()
-        }
-        set_node_attributes(x, dummy, 'dummy')
-        return x
+
+class DummyNodeAnnotator(AnnotationTransform):
+    def forward(self, rna_dict):
+        g = rna_dict["rna"]
+        set_node_attributes(g, {node: 1 for node in g.nodes()}, "dummy")
+        return rna_dict
 ```
 
-6.) Here an example of a complete task definition (including init method). You are done now and ready to go!
-```
-#import statements left out for brevity
+6.) Here is an example of a complete custom task definition:
+
+```python
+from rnaglib.dataset import RNADataset
+from rnaglib.dataset_transforms import RandomSplitter
+from rnaglib.tasks import ResidueClassificationTask
+from rnaglib.transforms import FeaturesComputer, PDBIDNameTransform, ResidueAttributeFilter
+
+
 class TutorialTask(ResidueClassificationTask):
-    target_var = 'binding_ion' 
-    input_var = "nt_code" # 
-    name
+    input_var = "nt_code"
+    target_var = "binding_ion_6.0A"
+    name = "tutorial_ion"
 
     def __init__(self, **kwargs):
-        super().__init__(**kwargs)
+        super().__init__(additional_metadata={"multi_label": False}, **kwargs)
 
+    @property
     def default_splitter(self):
         return RandomSplitter()
 
-   def _annotator(self, x):
-        dummy = {
-            node: 1
-            for node, nodedata in x.nodes.items()
-        }
-        set_node_attributes(x, dummy, 'dummy')
-        return x
+    def get_task_vars(self):
+        return FeaturesComputer(nt_features=self.input_var, nt_targets=self.target_var)
 
-    def build_dataset(self, root):
-        graph_index = load_index()
-        rnas_keep = []
-        for graph, graph_attrs in graph_index.items():
-            if "node_" + self.target_var in graph_attrs:
-                rnas_keep.append(graph.split(".")[0])
-
-        dataset = RNADataset(nt_targets=[self.target_var],
-                             nt_features=[self.input_var],
-                             rna_filter=lambda x: x.graph['pdbid'][0].lower() in rnas_keep,
-                             annotator=self._annotator
-                             )
-        return dataset
+    def process(self):
+        rnas = RNADataset(debug=self.debug)
+        rnas = ResidueAttributeFilter(
+            attribute=self.target_var,
+            value_checker=lambda val: val is not None,
+        )(rnas)
+        rnas = PDBIDNameTransform()(rnas)
+        return RNADataset(rnas=[r["rna"] for r in rnas])
 ```
 
 7.) Don't forget to add your task name to the `__init__.py` file. (And if you feel like it, submit a pull request ;) )

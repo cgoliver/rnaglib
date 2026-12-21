@@ -37,19 +37,19 @@ Here is a minimal template for a custom task::
             pass
 
         @property
-        def default_splitter() -> Splitter:
+        def default_splitter(self) -> Splitter:
             # return a splitter object to build train/val/test splits
             # ...
             pass
             
-        def get_task_vars() -> FeaturesComputer:
+        def get_task_vars(self) -> FeaturesComputer:
             # computes the task's default input and target variables
             # managed by creating a FeaturesComputer object
             # ...
             pass
 
-        def init_metadata(self):
-            return {'task_name': 'my task'}
+        def init_metadata(self, additional_metadata=None):
+            super().init_metadata(additional_metadata=additional_metadata)
 
 
 In this tutorial we will walk through the steps to create a task with the aim of predicting for each residue, whether or not it will be chemically modified.
@@ -66,7 +66,7 @@ Since chemical modifications are applied to residues, Let's build a residue-leve
 
     from rnaglib.tasks import ResidueClassificationTask
 
-    class ChemicalModification(ResidueClasificationTask):
+    class ChemicalModification(ResidueClassificationTask):
         ....
 
 
@@ -98,7 +98,7 @@ The ``Transforms`` library provides a filter which checks that an RNA's residues
             rnas = RNADataset()
 
             filter = ResidueAttributeFilter(attribute='is_modified',
-                                            val_checker=lambda val: val == True
+                                            value_checker=lambda val: val == True
                                             )
 
             rnas = filter(rnas)
@@ -202,7 +202,7 @@ Here is the ful task implementation::
             super().__init__(root=root, splitter=splitter, **kwargs)
 
         def get_task_vars(self):
-            return FeaturesComputer(nt_targets=self.target_var)
+            return FeaturesComputer(nt_features="nt_code", nt_targets=self.target_var)
 
         def process(self):
             rnas = ResidueAttributeFilter(
@@ -212,6 +212,7 @@ Here is the ful task implementation::
             dataset = RNADataset(rnas=[r["rna"] for r in rnas])
             return dataset
 
+        @property
         def default_splitter(self) -> Splitter:
             return ClusterSplitter(distance_name="USalign", similarity_threshold=0.6)
 

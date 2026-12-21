@@ -1,45 +1,40 @@
-
 ## Installation
 
-The package can be cloned and the source code used directly. We also deploy it as a pip package and recommend using this
-install in conda environments.
+`rnaglib` requires Python `>=3.10`. The package can be cloned and installed from source, or installed from PyPI inside a conda/mamba or virtual environment.
 
-If one wants to use GPU support, one should install [Pytorch](https://pytorch.org/get-started/locally/)
-and [DGL](https://www.dgl.ai/pages/start.html) or [Torch-Geometric](https://pytorch-geometric.readthedocs.io/en/latest/install/installation.html)
-with the appropriate options.
-Otherwise, you can just skip this step and the pip installs of Pytorch and DGL will be used.
+If you want GPU support, install [PyTorch](https://pytorch.org/get-started/locally/) matching your CUDA version before installing `rnaglib`. PyTorch Geometric (`torch_geometric`) is installed automatically as a dependency.
 
-Then, one just needs to run :
+Then run:
 
-```
+```bash
 pip install rnaglib
 ```
 
-Then one can start using the packages functionalities by importing them in one's python script.
+Or from source:
 
-**Optional Dependencies**
-
-We use `fr3d-python` to [build 2.5D annotations from PDBs and mmCIFs](https://rnaglib.readthedocs.io/en/latest/rnaglib.prepare_data.html#rnaglib.prepare_data.fr3d_to_graph). This has to be installed manually with:
-
+```bash
+git clone https://github.com/cgoliver/rnaglib.git
+cd rnaglib
+pip install -e .
 ```
+
+### Optional Dependencies
+
+We use `fr3d-python` to [build 2.5D annotations from PDBs and mmCIFs](https://rnaglib.readthedocs.io/en/latest/code_index/rnaglib.prepare_data.html). Install it with:
+
+```bash
 pip install git+https://github.com/cgoliver/fr3d-python.git
 ```
 
-To load graphs and train with dgl:
+To load graphs and train with DGL (optional; PyTorch Geometric is the default backend):
 
-```
+```bash
 pip install dgl
 ```
 
-To load graphs and train with pytorch geometric:
+Structure- and sequence-similarity-based dataset splitting (`CDHitComputer`, `StructureDistanceComputer`) depends on external binaries [cd-hit](https://sites.google.com/view/cd-hit), [USalign](https://zhanggroup.org/US-align/), and/or [RNAalign](https://zhanggroup.org/RNA-align/download.html) (and optionally `locarna` for sequence-structure alignments). You can install these via conda/bioconda or use the convenience script provided in this repository (tested on Linux):
 
-```
-pip install torch_geometric
-```
-
-Advanced data splitting of datasets (i.e. by sequence or structure-based similarity) depends on executables [cd-hit](https://sites.google.com/view/cd-hit) and [RNAalign](https://zhanggroup.org/RNA-align/download.html). You may install these yourself or use the convenience script provided in this repo as follows, though we do not guarantee it will work on any system and has only bee tested on linux:
-
-```
+```bash
 chmod u+x install_dependencies.sh
 ./install_dependencies.sh /my/path/to/executables
 ```

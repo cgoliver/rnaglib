@@ -11,6 +11,7 @@
    Homepage <self>
    Installation <pages/install>
    Quickstart <pages/quickstart>
+   Command Line Utilities <pages/command_line>
    Citing <pages/citation>
 
 .. toctree::
@@ -20,6 +21,8 @@
 
    How to train a model <tutorials/tuto_tasks>
    How to build your own task <tutorials/tuto_custom_task>
+   How to add custom features <tutorials/tuto_custom_features>
+   Machine Learning with RNADataset <tutorials/tuto_ml>
    Using 2.5D RNA graphs <tutorials/tuto_2.5d>
 
 .. toctree::
@@ -56,6 +59,7 @@
    ML Tasks <code_index/rnaglib.tasks>
    Visualization <code_index/rnaglib.drawing>
    Model Training <code_index/rnaglib.learning>
+   Examples <code_index/rnaglib.examples>
    Utils <code_index/rnaglib.utils>
    Configurations <code_index/rnaglib.config>
 
@@ -153,7 +157,7 @@ References
 
 #. Leontis, N. B., & Zirbel, C. L. (2012). Nonredundant 3D Structure Datasets for RNA Knowledge Extraction and Benchmarking. In RNA 3D Structure Analysis and Prediction N. Leontis & E. Westhof (Eds.), (Vol. 27, pp. 281–298). Springer Berlin Heidelberg. `doi:10.1007/978-3-642-25740-7\\\_13 <doi:10.1007/978-3-642-25740-7\_13>`__
 
-.. |Example graph| image:: https://jwgitlab.cs.mcgill.ca/cgoliver/rnaglib/-/raw/main/images/Fig1.png
+.. |Example graph| image:: https://raw.githubusercontent.com/cgoliver/rnaglib/master/images/rgl_fig.png
 
 
 Indices and tables

@@ -40,37 +40,41 @@ class RNADataset(Dataset):
     :param redundancy: same as version, sets the redundancy mode to use if neither rnas nor dataset_path is provided.
     :param rna_id_subset: List of graphs filenames to grab in the dataset_path to keep instead of using all available.
     :param recompute_mapping: When loading a dataset, you can choose to use an existing bidict_mapping
-    (for instance if some graphs are irrelevant)
+        (for instance if some graphs are irrelevant)
     :param in_memory: When loading a dataset from files, you can choose to load the data in memory by setting
-    in memory to true
+        in memory to true
     :param debug: if True, will only report 50 items
     :param get_pdbs: if True, will also fetch the corresponding structures.
     :param multigraph: Whether to load RNAs as multi-graphs or simple graphs. Multigraphs can have
-                      backbone and base pairs between the same two residues.
+        backbone and base pairs between the same two residues.
     :param transforms: An optional list of transforms to apply to rnas before calling the features computer and
-    the representations in get_item
+        the representations in get_item
     :param cache_representations: If True, the dictionary produced by ``__getitem__`` is kept in memory
-    after its first computation and returned directly on subsequent accesses, avoiding recomputing the
-    representations for RNAs that are read more than once (e.g. across training epochs).
+        after its first computation and returned directly on subsequent accesses, avoiding recomputing the
+        representations for RNAs that are read more than once (e.g. across training epochs).
     :param features_computer: A FeaturesComputer object, useful to transform raw RNA data into tensors.
-    :param representations: List of :class:`~rnaglib.representations.Representation` objects to
-                          apply to each item.
+    :param representations: List of :class:`~rnaglib.transforms.Representation` objects to
+        apply to each item.
 
     Examples:
     ---------
     Create a default dataset::
-    >>> from rnaglib.dataset import RNADataset
-    >>> dataset = RNADataset()
+
+        >>> from rnaglib.dataset import RNADataset
+        >>> dataset = RNADataset()
 
     Access the first item in the dataset::
-    >>> dataset[0]
 
-    Each item is a dictionary with the key 'rna' holding annotations as a networkx Graph.
-    >>> dataset['rna'].nodes()
-    >>> dataset['rna'].edges()
+        >>> dataset[0]
+
+    Each item is a dictionary with the key 'rna' holding annotations as a networkx Graph::
+
+        >>> dataset[0]['rna'].nodes()
+        >>> dataset[0]['rna'].edges()
 
     Access an RNA by its PDBID::
-    >>> dataset.get_pdbid('4nlf')
+
+        >>> dataset.get_by_name('4nlf')
 
     .. Hint::
         Pass ``debug=True`` to ``RNADataset`` to quickly load a small dataset for testing.

@@ -215,7 +215,7 @@ class DefaultBasePairLoader:
         :param dataset: A GraphDataset we want to loop over for base-pair prediction
         :param data_path: Optionnaly, we can use a data path to create a default GraphDataset
         :param batch_size: The desired batch size (number of whole graphs)
-        :param inner_batch_size:The desired inner batch size (number of sampled edge in a batched graph)
+        :param inner_batch_size: The desired inner batch size (number of sampled edge in a batched graph)
         :param sampler_layers: The size of the neighborhood
         :param neg_samples: The number of negative sample to use per positive ones
         :param framework: which learning framework to use

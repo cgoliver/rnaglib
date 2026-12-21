@@ -16,11 +16,11 @@ Creating, subsetting and saving a dataset:
 ******************************************
 
 If no ``dataset_path`` argument is provided, our object will use the data downloaded by rnaglib.
-One can specifiy a version number and a redundancy; the following line will instantiate a dataset with
-version version="2.0.2" corresponding to the non-redundant BGSU dataset (corresponding to default values) : ::
+One can specify a version number and a redundancy; the following line will instantiate a dataset with
+``version="3.1.0"`` corresponding to the non-redundant BGSU dataset (default values): ::
 
     >>> from rnaglib.dataset import RNADataset
-    >>> dataset = RNADataset(in_memory=False, version="2.0.2", redundancy="nr")
+    >>> dataset = RNADataset(in_memory=False, version="3.1.0", redundancy="nr")
     >>> dataset.all_rnas
     bidict({'1a9n': 0, '1av6': 1, '1b23': 2, ...})
 
@@ -29,7 +29,7 @@ A similar result can be achieved by subsetting the initial dataset using names o
 
     >>> rna_names = ['1a9n', '1av6', '1b23']
     >>> rna_ids = [0, 1, 2]
-    >>> subset1 = RNADataset(in_memory=False, version="2.0.2", redundancy="nr", rna_id_subset=rna_names)
+    >>> subset1 = RNADataset(in_memory=False, version="3.1.0", redundancy="nr", rna_id_subset=rna_names)
     >>> subset2 = dataset.subset(list_of_names=rna_names)
     >>> subset3 = dataset.subset(list_of_ids=rna_ids)
     >>> len(subset1) == len(subset2) == len(subset3)

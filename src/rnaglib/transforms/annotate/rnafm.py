@@ -27,7 +27,7 @@ class RNAFMTransform(Transform):
     source code.
 
     :param chunking_strategy: how to process sequences longer than 1024. ``'simple'`` just
-    splits into non-overlapping segments.
+        splits into non-overlapping segments.
     :param chunk_size: size of chunks to use (default is 512)
     :param cache_path: a directory containing pre-computed npz embeddings
     :param expand_mean: True

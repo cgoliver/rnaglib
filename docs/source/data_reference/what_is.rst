@@ -6,7 +6,7 @@ from techniques such as X-ray crystallography and NMR. This type of representati
 all possible base pairing interactions which are known to be crucial for understanding RNA function.
 
 
-.. |Example graph| image:: https://jwgitlab.cs.mcgill.ca/cgoliver/rnaglib/-/raw/zenodo/images/1qvg_graphandchimera.png
+.. |Example graph| image:: https://raw.githubusercontent.com/cgoliver/rnaglib/master/images/rgl_fig.png
 
 |Example graph|
 

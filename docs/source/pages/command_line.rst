@@ -1,29 +1,29 @@
 Command Line Utilities
--------------------------
+----------------------
 
+We provide several command line utilities installed with ``rnaglib``.
 
-We provide several command line utilities which you can use to set up
-the rnaglib environment.
+Downloading a database
+~~~~~~~~~~~~~~~~~~~~~~
 
+Download a pre-built database of annotated RNA 3D structures from Zenodo to ``~/.rnaglib``::
+
+    $ rnaglib_download -r nr
+
+Use ``rnaglib_download --help`` to see options for selecting database versions, redundancy (``all``, ``nr``, or ``debug``), or output directories.
 
 Database building
-~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~
 
-To build or update a local database of RNA structures along with their annotations,
-you can use the ``rnaglib_prepare_data`` command line utility.
-
-
-::
+To build or update a local database of RNA structures along with their annotations from RCSB or local mmCIF files, use ``rnaglib_prepare_data``::
 
     $ rnaglib_prepare_data -s structures/ --tag first_build -o builds/ -d
 
-Database Indexing
-~~~~~~~~~~~~~~~~~~~
+Use ``rnaglib_prepare_data --help`` for all options (including ``--nr``, ``--atom_coords_to_store``, and ``--include_stacking``).
 
-Indexing a database collects information about annotations present in a
-database to enable rapid access of particular RNAs given some desired
-properties.::
+Minimal training example
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-    $ rnaglib_index
+Run a quick PyTorch Geometric RGCN training smoke test on the debug dataset::
 
-
+    $ rnaglib_first --epochs 2
