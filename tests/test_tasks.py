@@ -1,6 +1,11 @@
+import subprocess
+import sys
 import unittest
 import tempfile
 
+import torch
+
+from rnaglib.learning.task_models import PygModel
 from rnaglib.transforms import GraphRepresentation
 from rnaglib.dataset_transforms import RandomSplitter
 from rnaglib.tasks import Task
@@ -79,3 +84,29 @@ class TaskTest(unittest.TestCase):
             train_load, val_load, test_load = ta.get_split_loaders()
             loss, *outputs = ta.dummy_inference()
             ta.compute_metrics(*outputs)
+
+    def test_pyg_model_binary_train_with_int_class_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ta = ChemicalModification(root=tmp, recompute=True, **self.default_dataset_params)
+            ta.add_representation(GraphRepresentation(framework="pyg"))
+            ta.get_split_loaders(batch_size=4)
+            model = PygModel.from_task(ta, hidden_channels=16, num_layers=1)
+            model.train_model(ta, epochs=1)
+            metrics = model.evaluate(ta, split="val")
+            self.assertIn("loss", metrics)
+            # Also verify compute_loss(weighted=True) with both int and str keys
+            out = torch.zeros(4)
+            target = torch.tensor([0.0, 1.0, 0.0, 1.0])
+            loss_int = model.compute_loss(out, target, weighted=True, metadata=ta.metadata)
+            str_meta = dict(ta.metadata)
+            str_meta["class_distribution"] = {str(k): v for k, v in ta.metadata["class_distribution"].items()}
+            loss_str = model.compute_loss(out, target, weighted=True, metadata=str_meta)
+            self.assertAlmostEqual(loss_int.item(), loss_str.item(), places=5)
+
+    def test_import_rnaglib_does_not_import_forgi(self):
+        res = subprocess.run(
+            [sys.executable, "-c", "import sys, rnaglib; assert 'forgi' not in sys.modules"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)

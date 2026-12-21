@@ -221,8 +221,10 @@ class PygModel(torch.nn.Module):
             batch_class_distribution = {i: (target == i).sum().item() for i in range(metadata['num_classes'])}
             batch_weight = 0
             num_classes = metadata['num_classes']
+            class_dist = metadata["class_distribution"]
             for i in range(num_classes):
-                batch_weight += 1 / metadata["class_distribution"][str(i)] * batch_class_distribution[i] / len(target)
+                count = class_dist.get(i, class_dist.get(str(i)))
+                batch_weight += 1 / count * batch_class_distribution[i] / len(target)
             batch_weight = batch_weight * metadata["dataset_size"] / num_classes
             loss = loss * batch_weight
         return loss
@@ -232,9 +234,10 @@ class PygModel(torch.nn.Module):
             self.configure_training()
 
         # Set class weights for binary classification based on actual distribution
-        if self.num_classes == 2:
-            neg_count = float(task.metadata["class_distribution"]["0"])
-            pos_count = float(task.metadata["class_distribution"]["1"])
+        if not self.multi_label and self.num_classes == 2:
+            class_dist = task.metadata["class_distribution"]
+            neg_count = float(class_dist.get(0, class_dist.get("0")))
+            pos_count = float(class_dist.get(1, class_dist.get("1")))
             pos_weight = torch.tensor(np.sqrt(neg_count / pos_count)).to(self.device)
             self.criterion = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
         for epoch in range(epochs):

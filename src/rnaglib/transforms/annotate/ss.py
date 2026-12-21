@@ -3,8 +3,6 @@ import warnings
 from typing import Union
 from pathlib import Path
 
-import forgi
-
 from rnaglib.transforms import Transform
 
 
@@ -26,6 +24,8 @@ class SecondaryStructureTransform(Transform):
         pass
 
     def forward(self, rna_dict):
+        import forgi
+
         pdbid = rna_dict["rna"].graph["pdbid"]
         ss_dict = {}
         seq_dict = {}

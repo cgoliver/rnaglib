@@ -1,59 +1,64 @@
 #!/usr/bin/env python3
+"""Minimal end-to-end example: predict protein-binding nucleotides with a PyG RGCN."""
 
-import torch
+import argparse
 
-from rnaglib.learning import models, learn
-from rnaglib.dataset import rna_dataset
-from rnaglib.dataset_transforms import rna_loader
+from rnaglib.dataset import RNADataset
+from rnaglib.dataset_transforms import Collater, RandomSplitter
+from rnaglib.learning.task_models import PygModel
 from rnaglib.transforms import FeaturesComputer, GraphRepresentation
-
-"""
-This script just shows a first very basic example : learn binding protein preferences 
-from the nucleotide types and the graph structure
-
-To do so, we choose our data, create a data loader around it, build a RGCN model and train it.
-"""
+from torch.utils.data import DataLoader
 
 
-def main():
-    # Choose the Features and Representation to use, and get the data going !
-    features_computer = FeaturesComputer(
-        nt_features="nt_code", nt_targets="binding_protein"
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Minimal rnaglib example: train a PyG RGCN on protein-binding nucleotides."
     )
-    graph_rep = GraphRepresentation(framework="dgl")
-    all_rnas = [
-        "1a9n.json",
-        "1b23.json",
-        "1b7f.json",
-        "1csl.json",
-        "1d4r.json",
-        "1dfu.json",
-        "1duq.json",
-        "1e8o.json",
-        "1ec6.json",
-        "1et4.json",
-    ]
-    supervised_dataset = rna_dataset.RNADataset(
-        all_rnas=all_rnas,
+    parser.add_argument("--epochs", type=int, default=2, help="Number of training epochs (default: 2).")
+    parser.add_argument("--batch-size", type=int, default=4, help="Mini-batch size (default: 4).")
+    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
+    args = parser.parse_args(argv)
+
+    features_computer = FeaturesComputer(
+        nt_features="nt_code",
+        nt_targets="protein_binding",
+    )
+    graph_rep = GraphRepresentation(framework="pyg")
+    dataset = RNADataset(
+        debug=True,
         features_computer=features_computer,
         representations=[graph_rep],
     )
-    train_loader, validation_loader, test_loader = rna_loader.get_loader(
-        dataset=supervised_dataset
+
+    train_idx, val_idx, _ = RandomSplitter()(dataset)
+    train_ds = dataset.subset(train_idx)
+    val_ds = dataset.subset(val_idx)
+
+    collater = Collater(dataset)
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collater)
+    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collater)
+
+    model = PygModel(
+        num_node_features=features_computer.input_dim,
+        num_classes=2,
+        graph_level=False,
     )
+    model.configure_training(learning_rate=args.lr)
 
-    # Define a model, we first embed our data in 10 dimensions, and then add one classification
-    input_dim, target_dim = features_computer.input_dim, features_computer.output_dim
-    embedder_model = models.Embedder(dims=[10, 10], infeatures_dim=input_dim)
-    classifier_model = models.Classifier(
-        embedder=embedder_model, classif_dims=[target_dim]
-    )
+    for epoch in range(args.epochs):
+        model.train()
+        total_loss = 0.0
+        for batch in train_loader:
+            graph = batch["graph"].to(model.device)
+            model.optimizer.zero_grad()
+            out = model(graph)
+            loss = model.compute_loss(out, graph.y)
+            loss.backward()
+            model.optimizer.step()
+            total_loss += loss.item()
+        val_loss, _, _, _ = model.inference(val_loader)
+        print(f"Epoch {epoch}: train_loss={total_loss / max(1, len(train_loader)):.4f}, val_loss={val_loss:.4f}")
 
-    # Finally get the training going
-    optimizer = torch.optim.Adam(classifier_model.parameters(), lr=0.001)
-    learn.train_supervised(
-        model=classifier_model, optimizer=optimizer, train_loader=train_loader
-    )
 
-
-main()
+if __name__ == "__main__":
+    main()

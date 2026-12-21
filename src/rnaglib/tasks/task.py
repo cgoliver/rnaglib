@@ -74,8 +74,8 @@ class Task:
     """Abstract class for a benchmarking task using the rnaglib datasets.
     This class handles the logic for building the underlying dataset which is held in an
     rnaglib.dataset.RNADataset object.
-     Once the dataset is created, the splitter is invoked to create the train/val/test indices.
-     Tasks also define an evaluate() function to yield appropriate model performance metrics.
+    Once the dataset is created, the splitter is invoked to create the train/val/test indices.
+    Tasks also define an evaluate() function to yield appropriate model performance metrics.
 
     :param root: path to a folder where the task information will be stored for fast loading.
     :param debug: if True, only a fraction of the dataset is used.
@@ -85,7 +85,7 @@ class Task:
     :param additional_metadata: dictionary with metadata to include in task.
     :param size_thresholds: 2 element list with lower and upper bound on RNA size to consider.
     :param splitter: rnaglib.dataset_transforms.Splitter object that handles splitting of data into
-    train/val/test indices. If None uses task's default_splitter() attribute.
+        train/val/test indices. If None uses task's default_splitter() attribute.
     """
 
     def __init__(
@@ -227,7 +227,7 @@ class Task:
         if self.redundancy_removal:
             self.dataset = us_align_rr(self.dataset)
 
-        if not self.in_memory:
+        if not self.in_memory and getattr(self.dataset, "dataset_path", None) is not None:
             # PATCH: delete graphs from dataset/ lost during redundancy removal
             for f in os.listdir(self.dataset.dataset_path):
                 if Path(f).stem not in self.dataset.all_rnas:
@@ -435,7 +435,7 @@ class Task:
             classes = set()
             unique_edge_attrs = set()  # only used with graphs
 
-            multi_label = self.metadata['multi_label']
+            multi_label = self.metadata.get("multi_label", False)
             # Collect statistics from dataset
             for item in tqdm.tqdm(self.dataset):
                 node_map = {n: i for i, n in enumerate(sorted(item["rna"].nodes()))}
@@ -654,7 +654,7 @@ class ClassificationTask(Task):
 
 class ResidueClassificationTask(ClassificationTask):
     def __init__(self, additional_metadata=None, **kwargs):
-        meta = {'graph_level': False}
+        meta = {'graph_level': False, 'multi_label': False}
         if additional_metadata is not None:
             meta.update(additional_metadata)
         super().__init__(additional_metadata=meta, **kwargs)
@@ -662,7 +662,7 @@ class ResidueClassificationTask(ClassificationTask):
 
 class RNAClassificationTask(ClassificationTask):
     def __init__(self, additional_metadata=None, **kwargs):
-        meta = {'graph_level': True}
+        meta = {'graph_level': True, 'multi_label': False}
         if additional_metadata is not None:
             meta.update(additional_metadata)
         super().__init__(additional_metadata=meta, **kwargs)
