@@ -38,13 +38,23 @@ class VirtualScreening(Task):
         """
 
         # check if dataset exists and load
-        build_data.dump_rna_jsons(root=self.root, recompute=self.recompute, version=self.version)
+        build_data.dump_rna_jsons(
+            root=self.root,
+            recompute=self.recompute,
+            version=self.version,
+            debug=self.debug,
+            graph_path=self.graph_path,
+        )
         if not os.path.exists(os.path.join(self.root, f'ligands_{self.ligand_framework}.p')) or self.recompute:
-            build_data.precompute_ligand_graphs(root=self.root, recompute=self.recompute,
-                                                framework=self.ligand_framework)
+            build_data.precompute_ligand_graphs(
+                root=self.root,
+                recompute=self.recompute,
+                framework=self.ligand_framework,
+                debug=self.debug,
+            )
         self.load_groups()
 
-        dataset = RNADataset(dataset_path=self.graph_path, in_memory=self.in_memory)
+        dataset = RNADataset(dataset_path=self.dataset_path, in_memory=self.in_memory)
         dataset.add_representation(InPocketRepresentation())
         return dataset
 
@@ -60,10 +70,7 @@ class VirtualScreening(Task):
 
         :return:
         """
-        script_dir = os.path.dirname(__file__)
-        json_dump = os.path.join(script_dir, "data/dataset_as_json.json")
-        whole_data = json.load(open(json_dump, 'r'))
-        trainval_groups, test_groups = whole_data["trainval"], whole_data["test"]
+        trainval_groups, test_groups = build_data.load_groups(split=True, debug=self.debug)
         self.trainval_groups, self.test_groups = trainval_groups, test_groups
         return trainval_groups, test_groups
 
@@ -89,17 +96,15 @@ class VirtualScreening(Task):
         :return: the default splitter to be used for the task
         :rtype: Splitter
         """
-        if self.debug:
-            return RandomSplitter()
-        else:
-            # Get data splits
-            train_val_cut = int(0.9 * len(self.trainval_groups))
-            train_groups_keys = set(
-                np.random.choice(list(self.trainval_groups.keys()), size=train_val_cut, replace=False))
-            val_groups = [k for k in self.trainval_groups.keys() if k not in train_groups_keys]
-            return NameSplitter(train_names=list(train_groups_keys),
-                                val_names=val_groups,
-                                test_names=list(self.test_groups.keys()))
+        # Get data splits (keep trainval and test disjoint so ligand groups match)
+        train_frac = 0.7 if self.debug else 0.9
+        train_val_cut = max(1, min(len(self.trainval_groups) - 1, int(train_frac * len(self.trainval_groups))))
+        train_groups_keys = set(
+            np.random.choice(list(self.trainval_groups.keys()), size=train_val_cut, replace=False))
+        val_groups = [k for k in self.trainval_groups.keys() if k not in train_groups_keys]
+        return NameSplitter(train_names=list(train_groups_keys),
+                            val_names=val_groups,
+                            test_names=list(self.test_groups.keys()))
 
     def load(self):
         """
@@ -167,7 +172,8 @@ class VirtualScreening(Task):
         dataloader = loader if loader is not None else self.test_dataloader
 
         def mean_active_rank(scores, is_active):
-            scores = (scores - scores.min()) / (scores.max() - scores.min())
+            denom = scores.max() - scores.min()
+            scores = (scores - scores.min()) / denom if denom > 0 else np.zeros_like(scores)
             fpr, tpr, thresholds = metrics.roc_curve(is_active, scores, drop_intermediate=True)
             return metrics.auc(fpr, tpr)
 

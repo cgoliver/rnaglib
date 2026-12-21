@@ -70,7 +70,22 @@ def expand_compressed_data(in_path="data/dataset_compressed.json", out_path="dat
     json.dump(expanded_data, open(out_path, 'w'))
 
 
-def load_groups():
+DEBUG_TRAINVAL_GROUPS = [
+    "2ET5_B_RIO_53",
+    "7OA3_A_GTP_102",
+    "2FCZ_D_RIO_4024",
+    "6G7Z_B_MES_201",
+    "6C65_C_EKJ_101",
+    "5VJB_C_SPM_102",
+]
+DEBUG_TEST_GROUPS = [
+    "1ZZ5_A_CNY_43",
+    "5KVJ_A_ARG_101",
+    "1BYJ_A_GE3_30",
+]
+
+
+def load_groups(split=False, debug=False):
     script_dir = os.path.dirname(__file__)
     json_dump = os.path.join(script_dir, "data/dataset_as_json.json")
     if not os.path.exists(json_dump):
@@ -78,16 +93,22 @@ def load_groups():
         expand_compressed_data(in_path=json_dump_compressed, out_path=json_dump)
     whole_data = json.load(open(json_dump, 'r'))
     train_groups, test_groups = whole_data["trainval"], whole_data["test"]
+    if debug:
+        train_groups = {k: train_groups[k] for k in DEBUG_TRAINVAL_GROUPS if k in train_groups}
+        test_groups = {k: test_groups[k] for k in DEBUG_TEST_GROUPS if k in test_groups}
+    if split:
+        return train_groups, test_groups
     all_groups = {**train_groups, **test_groups}
     return all_groups
 
 
-def dump_rna_jsons(root, recompute=False, version=TASKS_DATA_VERSION):
-    all_groups = load_groups()
-    # Check data was properly downloaded by getting one graph
-    if rna_from_pdbid("1k73", redundancy='all') is None:
-        raise FileNotFoundError("We could not fetch graphs, please be sure that you have downloaded all rna graphs. "
-                                "If you didn't, you can run: rnaglib_download -r all")
+def dump_rna_jsons(root, recompute=False, version=TASKS_DATA_VERSION, debug=False, graph_path=None):
+    all_groups = load_groups(debug=debug)
+    # Check data was properly downloaded by getting one graph (skip slow ribosome check in debug mode)
+    if not debug and graph_path is None:
+        if rna_from_pdbid("1k73", redundancy='all', version=version) is None:
+            raise FileNotFoundError("We could not fetch graphs, please be sure that you have downloaded all rna graphs. "
+                                    "If you didn't, you can run: rnaglib_download -r all")
 
     pocket_dir = os.path.join(root, 'dataset')
     os.makedirs(pocket_dir, exist_ok=True)
@@ -100,13 +121,20 @@ def dump_rna_jsons(root, recompute=False, version=TASKS_DATA_VERSION):
         if os.path.exists(pocket_path) and not recompute:
             continue
         pdb_id = group[:4].lower()
-        rglib_graph = rna_from_pdbid(pdb_id, redundancy='all', verbose=False, version=version)['rna']
+        rglib_graph = None
+        if graph_path is not None:
+            local_graph = os.path.join(graph_path, f"{pdb_id}.json")
+            if os.path.exists(local_graph):
+                rglib_graph = graph_io.load_graph(local_graph)
+        if rglib_graph is None:
+            rglib_dict = rna_from_pdbid(pdb_id, redundancy='all', verbose=False, version=version)
+            rglib_graph = rglib_dict['rna'] if rglib_dict is not None else None
         if rglib_graph is None:
             failed_set.add(group)
-            print(rglib_graph, 'not found')
+            print(group, 'not found')
             continue
         nodes = all_groups[group]['nodes']
-        new_pocket_graph = rglib_graph.subgraph(nodes)
+        new_pocket_graph = rglib_graph.subgraph(nodes).copy()
         new_pocket_graph.graph['pocket_name'] = group
         dummy_annotator({"rna": new_pocket_graph})
         nx.set_node_attributes(new_pocket_graph, values=nodes)
@@ -115,9 +143,9 @@ def dump_rna_jsons(root, recompute=False, version=TASKS_DATA_VERSION):
     print(f"{len(failed_set)}/{len(all_groups)} failed systems")
 
 
-def precompute_ligand_graphs(root, recompute=False, framework="dgl"):
-    all_groups = load_groups()
-    # Go through all the ligands in the dataset, and dump a precomputed DGL representation
+def precompute_ligand_graphs(root, recompute=False, framework="dgl", debug=False):
+    all_groups = load_groups(debug=debug)
+    # Go through all the ligands in the dataset, and dump a precomputed DGL/PyG representation
     ligand_file = os.path.join(root, f'ligands_{framework}.p')
     if not os.path.exists(ligand_file) or recompute:
         print("Processing ligands")

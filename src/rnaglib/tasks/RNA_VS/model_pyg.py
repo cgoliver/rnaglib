@@ -358,8 +358,13 @@ class VSPygModel():
                              dropout=dropout_rate,
                              batch_norm=batch_norm)
         lig_encoder = LigandGraphEncoder()
-        decoder = Decoder(dropout=dropout_rate, batch_norm=batch_norm)
-        self.model = VSModel(encoder=encoder, lig_encoder=lig_encoder, decoder=decoder)
+        decoder = Decoder(in_dim=hidden_dim + lig_encoder.l_size, dropout=dropout_rate, batch_norm=batch_norm)
+        self.model = VSModel(
+            encoder=encoder,
+            lig_encoder=lig_encoder,
+            decoder=decoder,
+            pool_dim=hidden_dim,
+        )
         # self.model = VSModel(encoder=RNAEncoder(), lig_encoder=LigandGraphEncoder(), decoder=Decoder())
 
         self.optimizer = None
@@ -401,9 +406,10 @@ class VSPygModel():
             # Validation phase
             if epoch % 5 == 0:
                 self.model.eval()
-                for batch in task.train_dataloader:
-                    loss = self.process_batch(batch)
-                    val_loss += loss.item()
+                with torch.no_grad():
+                    for batch in task.val_dataloader:
+                        loss = self.process_batch(batch)
+                        val_loss += loss.item()
                 print(
                     f"Epoch {epoch}:"
                     f" train_loss = {epoch_loss / len(task.train_dataloader):.4f},"
