@@ -99,13 +99,19 @@ def gaussian_blur(coords, xi, yi, zi, features=None, sigma=1., use_multiprocessi
 
     if use_multiprocessing:
         import multiprocessing
-        args = [(coord, xi, yi, zi, sigma, features[i], None, True) for i, coord in enumerate(coords)]
+        args = [
+            (coord, xi, yi, zi, sigma, features[i], None, True)
+            for i, coord in enumerate(coords)
+            if not np.isnan(coord).any()
+        ]
         pool = multiprocessing.Pool()
         grids_to_add = pool.starmap(just_one, args)
         for min_bounds_x, max_bounds_x, min_bounds_y, max_bounds_y, min_bounds_z, max_bounds_z, subgrid in grids_to_add:
             total_grid[:, min_bounds_x: max_bounds_x, min_bounds_y: max_bounds_y, min_bounds_z:max_bounds_z] += subgrid
     else:
         for i, coord in enumerate(coords):
+            if np.isnan(coord).any():
+                continue
             just_one(coord, feature=features[i], xi=xi, yi=yi, zi=zi, sigma=sigma, total_grid=total_grid)
     return total_grid
 
@@ -132,16 +138,19 @@ class VoxelRepresentation(Representation):
     Converts RNA into a voxel based representation
     """
 
-    def __init__(self, spacing=2, padding=3, sigma=1., **kwargs):
+    def __init__(self, spacing=2, padding=3, sigma=1., coord_key=None, **kwargs):
         super().__init__(**kwargs)
         self.spacing = spacing
         self.padding = padding
         self.sigma = sigma
+        self.coord_key = coord_key
 
     def __call__(self, rna_graph, features_dict):
         # If we need voxels, let's do the computations.
         # We redo the point cloud computations that are fast compared to voxels
-        point_cloud_dict = get_point_cloud_dict(rna_graph, features_dict, sort=False)
+        point_cloud_dict = get_point_cloud_dict(
+            rna_graph, features_dict, sort=False, coord_key=self.coord_key
+        )
 
         point_cloud_coords = point_cloud_dict['point_cloud_coords']
 

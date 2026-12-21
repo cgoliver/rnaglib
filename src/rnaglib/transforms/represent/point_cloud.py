@@ -4,15 +4,39 @@ import numpy as np
 from .representation import Representation
 
 
-def get_point_cloud_dict(rna_graph, features_dict, sort=False):
+DEFAULT_COORD_KEYS = ("xyz_P", "xyz_centroid", "C5prime_xyz", "P_xyz")
+
+
+def _extract_node_coords(attrs, coord_key=None):
+    """Extract a 3D coordinate vector from a residue's attribute dictionary."""
+    if coord_key is not None:
+        coords = attrs[coord_key]
+        return [np.nan, np.nan, np.nan] if coords is None else coords
+
+    found_key = False
+    for key in DEFAULT_COORD_KEYS:
+        if key in attrs:
+            found_key = True
+            if attrs[key] is not None:
+                return attrs[key]
+    if found_key:
+        return [np.nan, np.nan, np.nan]
+    raise KeyError(
+        f"No coordinate attribute found among {DEFAULT_COORD_KEYS}. "
+        f"Available node keys: {sorted(attrs.keys())}"
+    )
+
+
+def get_point_cloud_dict(rna_graph, features_dict, sort=False, coord_key=None):
     """
     This is factored out because this computation is also used by the voxel based representation.
 
-
-
-    :param rna_graph:
-    :param features_dict:
-    :return:
+    :param rna_graph: NetworkX graph representing an RNA structure.
+    :param features_dict: Dictionary of encoded node/graph features and targets.
+    :param sort: Whether to sort nodes before constructing tensors.
+    :param coord_key: Optional node attribute key for 3D coordinates. If ``None``,
+        falls back through ``('xyz_P', 'xyz_centroid', 'C5prime_xyz', 'P_xyz')``.
+    :return: Dictionary containing stacked point cloud coordinates, features, targets, and node IDs.
     """
     node_names = []
     res_dict = {'point_cloud_coords': []}
@@ -25,7 +49,7 @@ def get_point_cloud_dict(rna_graph, features_dict, sort=False):
     node_iterator = sorted(node_iterator) if sort else node_iterator
     for node, attrs in node_iterator:
         node_names.append(node)
-        node_coords = attrs['C5prime_xyz']
+        node_coords = _extract_node_coords(attrs, coord_key=coord_key)
         node_coords = torch.as_tensor(np.array(node_coords, dtype=float))
         res_dict['point_cloud_coords'].append(node_coords)
         if "nt_features" in features_dict:
@@ -45,14 +69,19 @@ class PointCloudRepresentation(Representation):
     Converts RNA into a point cloud based representation
     """
 
-    def __init__(self, hstack=True, sorted_nodes=True, **kwargs):
+    def __init__(self, hstack=True, sorted_nodes=True, coord_key=None, **kwargs):
         super().__init__(**kwargs)
         self.hstack = hstack
         self.sorted_nodes = sorted_nodes
-        pass
+        self.coord_key = coord_key
 
     def __call__(self, rna_graph, features_dict):
-        return get_point_cloud_dict(rna_graph=rna_graph, features_dict=features_dict, sort=self.sorted_nodes)
+        return get_point_cloud_dict(
+            rna_graph=rna_graph,
+            features_dict=features_dict,
+            sort=self.sorted_nodes,
+            coord_key=self.coord_key,
+        )
 
     @property
     def name(self):

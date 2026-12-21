@@ -1,10 +1,10 @@
 import os
 import pickle
+import re
 
 import torch
 import networkx as nx
 from torch_geometric.utils import to_undirected, coalesce
-from torch_geometric.nn.pool import knn_graph
 from typing import List
 import numpy as np
 
@@ -105,37 +105,56 @@ class GVPGraphRepresentation(Representation):
         node_s_list = []
         node_v_list = []
         edge_index_list = []
+        node_map_list = []
+
+        def _res_pos(g, resname):
+            lsi = g.nodes[resname].get("label_seq_id")
+            if isinstance(lsi, int):
+                return ("lsi", lsi, "")
+            match = re.fullmatch(r"(-?\d+)(.*)", resname.split(".")[2])
+            if match:
+                return ("auth", int(match.group(1)), match.group(2))
+            return ("raw", 0, resname.split(".")[2])
+
+        def _is_consecutive(prev_pos, cur_pos):
+            if prev_pos[0] == "lsi" and cur_pos[0] == "lsi":
+                return cur_pos[1] == prev_pos[1] + 1
+            if prev_pos[0] == "auth" and cur_pos[0] == "auth":
+                return (cur_pos[1] == prev_pos[1] + 1) or (cur_pos[1] == prev_pos[1] and cur_pos[2] != prev_pos[2])
+            return False
 
         for graph, features_dict in zip(graph_list, features_dict_list):
             # Get ordered RNA sequences
             chain_seqs = get_sequences(graph, gap_tolerance=1, longest_only=False, min_size_return=1, verbose=False)
+            if not chain_seqs:
+                chain_seqs = get_sequences(graph, gap_tolerance=1, longest_only=False, min_size_return=0, verbose=False)
             global_index = 0
             node_map = {}
             # Indices at which the forward vector can't be computed (before discontinuities or at chain ends)
             no_forward = []
-            # Indices at which the backward vector can't be computed (rightr after discontinuities or at chain beginnings)
+            # Indices at which the backward vector can't be computed (right after discontinuities or at chain beginnings)
             no_backward = []
 
             for chain in chain_seqs:
                 no_backward.append(global_index)
                 resname = chain_seqs[chain][1][0]
-                ind = int(resname.split('.')[2])
+                prev_pos = _res_pos(graph, resname)
                 # Sort nodes
                 node_map[resname] = global_index
                 global_index += 1
                 for resname in chain_seqs[chain][1][1:]:
-                    ind_new = int(resname.split('.')[2])
-                    if ind_new != ind + 1:
-                        no_forward.append(global_index-1)
+                    cur_pos = _res_pos(graph, resname)
+                    if not _is_consecutive(prev_pos, cur_pos):
+                        no_forward.append(global_index - 1)
                         no_backward.append(global_index)
-                    ind = ind_new
+                    prev_pos = cur_pos
                     node_map[resname] = global_index
                     global_index += 1
-                no_forward.append(global_index-1)
-            
+                no_forward.append(global_index - 1)
+
             # Retrieve features natively available in the base graph
-            base_graph_node_features = list(graph.nodes[list(graph.nodes())[0]].keys())
-            base_graph_edge_features = list(graph.edges[list(graph.edges())[0]].keys())
+            base_graph_node_features = list(graph.nodes[next(iter(graph.nodes()))].keys()) if graph.number_of_nodes() > 0 else []
+            base_graph_edge_features = list(graph.edges[next(iter(graph.edges()))].keys()) if graph.number_of_edges() > 0 else []
 
             # Encode target variable(s)
             y = None
@@ -153,14 +172,15 @@ class GVPGraphRepresentation(Representation):
             # Get backbone coordinates
             nucleotide_coords, mask_coords = get_backbone_coords(graph, node_map, [self.pyrimidine_representative], [self.purine_representative])
             nucleotide_coords = nucleotide_coords[:, 0, :]
-            nucleotide_coords_list.append(nucleotide_coords)
             compute_frame_coords = False
             if any(feat in self.node_scalar_features for feat in ["dihedrals","angles","lengths"]) or "internal_vecs" in self.node_vector_features:
                 compute_frame_coords = True
                 coords, mask_coords = get_backbone_coords(graph, node_map, self.pyrimidine_bead_atoms, self.purine_bead_atoms)
-        
+
             # Mask for missing coordinates for any backbone atom: num_res
             mask_coords = torch.BoolTensor(mask_coords)
+            masked_coords = nucleotide_coords[mask_coords]
+            nucleotide_coords_list.append(masked_coords)
 
             # Encode node scalar features
             conf_node_s_list = []
@@ -201,19 +221,29 @@ class GVPGraphRepresentation(Representation):
                 y = y[mask_coords]
             if compute_frame_coords:
                 coords = coords[mask_coords]
-            
+
             new_indices = torch.cumsum(mask_coords.long(), dim=0) - 1
             # update node map to account for the residue cropping
-            new_node_map = {res: new_indices[node_map[res]] for res in node_map if mask_coords[node_map[res]]}
+            new_node_map = {res: int(new_indices[node_map[res]]) for res in node_map if mask_coords[node_map[res]]}
+            node_map_list.append(new_node_map)
 
             if self.graph_construction == "knn":
-                # K-nearest neighbour graph using centroids of each neucleotide
-                edge_index = knn_graph(nucleotide_coords[mask_coords], self.top_k)
-                edge_index = to_undirected(edge_index)
+                # K-nearest neighbour graph using pure PyTorch (no pyg-lib/torch-cluster required)
+                num_valid = masked_coords.size(0)
+                k = min(self.top_k, max(0, num_valid - 1))
+                if k == 0:
+                    edge_index = torch.empty((2, 0), dtype=torch.long, device=masked_coords.device)
+                else:
+                    dist_matrix = torch.cdist(masked_coords, masked_coords)
+                    dist_matrix.fill_diagonal_(float("inf"))
+                    _, neighbor_indices = dist_matrix.topk(k, dim=1, largest=False)
+                    source = torch.arange(num_valid, device=masked_coords.device).repeat_interleave(k)
+                    target = neighbor_indices.flatten()
+                    edge_index = to_undirected(torch.stack([source, target], dim=0))
             elif self.graph_construction == "base_pair":
                 # Base-pairing graph
-                edge_index = [[new_node_map[u], new_node_map[v]] for u, v in sorted(graph.edges()) if u in new_node_map and v in new_node_map]
-                edge_index = torch.tensor(edge_index, dtype=torch.long).T
+                edge_list = [[new_node_map[u], new_node_map[v]] for u, v in sorted(graph.edges()) if u in new_node_map and v in new_node_map]
+                edge_index = torch.tensor(edge_list, dtype=torch.long).T if edge_list else torch.empty((2, 0), dtype=torch.long)
             edge_index_list.append(edge_index)
         
         if from_multi_state:
@@ -229,7 +259,7 @@ class GVPGraphRepresentation(Representation):
 
         edge_s_list = []
         edge_v_list = []
-        for graph, features_dict, nucleotide_coords in zip(graph_list, features_dict_list, nucleotide_coords_list):
+        for graph, features_dict, nucleotide_coords, cur_node_map in zip(graph_list, features_dict_list, nucleotide_coords_list, node_map_list):
 
             # Encode edge vector features
             conf_edge_v_list = []
@@ -247,7 +277,7 @@ class GVPGraphRepresentation(Representation):
             if self.graph_construction == "base_pair":
                 for feature in self.edge_scalar_features:
                     if feature in base_graph_edge_features:
-                        inverted_dict = {v: k for k, v in node_map.items()}
+                        inverted_dict = {v: k for k, v in cur_node_map.items()}
                         feature_list = []
                         for pair in edge_index.T.tolist():
                             names_pair = (inverted_dict[pair[0]],inverted_dict[pair[1]])
@@ -255,7 +285,11 @@ class GVPGraphRepresentation(Representation):
                                 feature_list.append(EDGE_FEATURE_MAP[feature].encode(graph.edges()[names_pair][feature]))
                             else:
                                 feature_list.append(EDGE_FEATURE_MAP[feature].encode_default())
-                        edge_feature_tensor = torch.stack(feature_list)
+                        if feature_list:
+                            edge_feature_tensor = torch.stack(feature_list)
+                        else:
+                            default_feat = EDGE_FEATURE_MAP[feature].encode_default()
+                            edge_feature_tensor = torch.empty((0, *default_feat.shape), dtype=default_feat.dtype)
                         conf_edge_s_list.append(edge_feature_tensor)
 
             edge_vector = nucleotide_coords[edge_index[0]] - nucleotide_coords[edge_index[1]]
@@ -278,7 +312,7 @@ class GVPGraphRepresentation(Representation):
                 chain_dict = get_sequences(graph, verbose=False)
                 sorted_distogram_residues = [item for chain in sorted(chain_dict.keys()) for item in chain_dict[chain][1]]
                 distogram_map = {n: i for i, n in enumerate(sorted_distogram_residues)}
-                sorted_graph_residues = list(node_map.keys())
+                sorted_graph_residues = list(cur_node_map.keys())
                 edge_distograms = [None] * edge_index.size(1)
                 for idx, (i, j) in enumerate(edge_index.t()):
                     res_i = distogram_map.get(sorted_graph_residues[i])

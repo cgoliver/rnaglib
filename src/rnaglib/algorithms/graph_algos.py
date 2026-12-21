@@ -2,6 +2,7 @@
 
 import pickle
 import os
+import re
 from typing import Optional, Hashable, Dict, List, Tuple
 
 from tqdm import tqdm
@@ -718,24 +719,38 @@ def get_sequences(graph: nx.Graph,
         lsi = d.get("label_seq_id")
         seqs[ch].append((nuc, pos, lsi))
 
+    def _parse_pos(pos_str):
+        match = re.fullmatch(r"(-?\d+)(.*)", str(pos_str))
+        if match:
+            return int(match.group(1)), match.group(2)
+        return (0, str(pos_str))
+
     for ch, seq in seqs.items():
-        use_lsi = seq[0][2] is not None
+        use_lsi = all(x[2] is not None for x in seq)
         if use_lsi:
             sorted_seq = sorted(seq, key=lambda x: x[2])
         else:
-            sorted_seq = sorted(seq, key=lambda x: int(x[1]))
+            sorted_seq = sorted(seq, key=lambda x: _parse_pos(x[1]))
         sorted_ids = [f"{pdbid}.{ch}.{pos}" for _, pos, _ in sorted_seq]
         sorted_lsi = [lsi for _, _, lsi in sorted_seq]
 
         previous = 0
         consecutives = []
         for i in range(len(sorted_ids) - 1):
-            fivep = sorted_lsi[i] if use_lsi else int(sorted_ids[i].split(".")[2])
-            threep = sorted_lsi[i + 1] if use_lsi else int(sorted_ids[i + 1].split(".")[2])
-            if threep != fivep + 1:
+            if use_lsi:
+                fivep = sorted_lsi[i]
+                threep = sorted_lsi[i + 1]
+                gap = threep - fivep - 1
+            else:
+                fivep_num, fivep_ic = _parse_pos(sorted_ids[i].split(".")[2])
+                threep_num, threep_ic = _parse_pos(sorted_ids[i + 1].split(".")[2])
+                if threep_num == fivep_num and threep_ic != fivep_ic:
+                    gap = 0
+                else:
+                    gap = threep_num - fivep_num - 1
+            if gap != 0:
                 if verbose:
                     print(f"WARNING: chain discontinuous.")
-                gap = threep - fivep - 1
                 if gap >= gap_tolerance:
                     consecutives.append((previous, i + 1))
                     previous = i + 1
