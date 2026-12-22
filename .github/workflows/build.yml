@@ -75,6 +75,7 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install torch_geometric
           pip install -r requirements.txt
+          pip install --no-deps -e .
           pip install coverage
           coverage run --source src/rnaglib -m pytest
           coverage report -m

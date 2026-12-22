@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 import subprocess
 import sys
 import unittest
@@ -104,9 +106,13 @@ class TaskTest(unittest.TestCase):
             self.assertAlmostEqual(loss_fresh.item(), loss_reloaded.item(), places=5)
 
     def test_import_rnaglib_does_not_import_forgi(self):
+        src_dir = str(Path(__file__).resolve().parents[1] / "src")
+        env = os.environ.copy()
+        env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_dir
         res = subprocess.run(
             [sys.executable, "-c", "import sys, rnaglib; assert 'forgi' not in sys.modules"],
             capture_output=True,
             text=True,
+            env=env,
         )
         self.assertEqual(res.returncode, 0, msg=res.stderr)
