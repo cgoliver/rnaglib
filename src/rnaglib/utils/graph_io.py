@@ -17,6 +17,19 @@ from Bio.PDB.PDBList import PDBList
 
 from rnaglib.config.data_release import DATA_VERSION, ZENODO_RECORD, zenodo_file_url
 
+_BACKBONE_TYPES = frozenset(("B53", "B35"))
+
+
+def _parse_nx_version(ver: str) -> tuple[int, ...]:
+    parts = []
+    for p in ver.split(".")[:2]:
+        digits = "".join(ch for ch in p if ch.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts)
+
+
+_NX_VERSION = _parse_nx_version(nx.__version__)
+
 
 def multigraph_to_simple(g: nx.MultiDiGraph) -> nx.DiGraph:
     """Convert directed multi graph to simple directed graph.
@@ -24,26 +37,66 @@ def multigraph_to_simple(g: nx.MultiDiGraph) -> nx.DiGraph:
     When multiple edges are found between two nodes, we keep backbone.
     """
     simple_g = nx.DiGraph()
-    backbone_types = ["B53", "B35"]
-    # first pass adds the backbones
-    for u, v, data in g.edges(data=True):
-        etype = data["LW"]
-        if etype in backbone_types:
-            simple_g.add_edge(u, v, **data)
-    # second pass adds non-canonicals when no backbone exists
-    basepairs = []
-    for u, v, data in g.edges(data=True):
-        etype = data["LW"]
-        if etype not in backbone_types and not simple_g.has_edge(u, v):
-            basepairs.append((u, v, data))
-
-    # all nodes keep their attributes, including those without a backbone edge (base-pair-only or isolated)
-    for n, data in g.nodes(data=True):
-        simple_g.add_node(n, **data)
-    simple_g.add_edges_from(basepairs)
-
     simple_g.graph = g.graph.copy()
+    simple_g.add_nodes_from(g.nodes(data=True))
 
+    backbone_edges = []
+    other_edges = []
+    backbone_pairs = set()
+    for u, v, data in g.edges(data=True):
+        if data["LW"] in _BACKBONE_TYPES:
+            backbone_edges.append((u, v, data))
+            backbone_pairs.add((u, v))
+        else:
+            other_edges.append((u, v, data))
+
+    simple_g.add_edges_from(backbone_edges)
+    if other_edges:
+        simple_g.add_edges_from(
+            (u, v, data) for u, v, data in other_edges if (u, v) not in backbone_pairs
+        )
+
+    return simple_g
+
+
+def _node_link_json_to_simple_digraph(js_graph: dict) -> nx.DiGraph:
+    """Construct a simple nx.DiGraph directly from node-link JSON data in one pass,
+    bypassing intermediate nx.MultiDiGraph construction and **kwargs unpacking."""
+    simple_g = nx.DiGraph()
+    g_attrs = js_graph.get("graph")
+    if isinstance(g_attrs, dict):
+        simple_g.graph.update(g_attrs)
+
+    nodes_raw = js_graph["nodes"]
+    # Build node attribute dicts directly (each node entry has 'id' plus attributes)
+    node_tuples = []
+    for d in nodes_raw:
+        nid = d.pop("id")
+        node_tuples.append((nid, d))
+    simple_g.add_nodes_from(node_tuples)
+
+    links_raw = js_graph.get("links")
+    if links_raw is None:
+        links_raw = js_graph.get("edges", [])
+
+    backbone_edges = []
+    other_edges = []
+    backbone_pairs = set()
+    for d in links_raw:
+        u = d.pop("source")
+        v = d.pop("target")
+        d.pop("key", None)
+        if d.get("LW") in _BACKBONE_TYPES:
+            backbone_edges.append((u, v, d))
+            backbone_pairs.add((u, v))
+        else:
+            other_edges.append((u, v, d))
+
+    simple_g.add_edges_from(backbone_edges)
+    if other_edges:
+        simple_g.add_edges_from(
+            (u, v, d) for u, v, d in other_edges if (u, v) not in backbone_pairs
+        )
     return simple_g
 
 
@@ -53,15 +106,12 @@ def dump_json(filename, graph):
     :param filename: The dump name
     :param graph: The graph to dump
     """
-    # This is important for nx versionning retrocompatibility
-    if nx.__version__ <= "2.8":
+    if _NX_VERSION <= (2, 8):
         from networkx.readwrite import json_graph
 
         g_json = json_graph.node_link_data(graph)
-
-    elif nx.__version__ <= "3.3":
+    elif _NX_VERSION <= (3, 3):
         g_json = nx.node_link_data(graph, link="links")
-
     else:
         g_json = nx.node_link_data(graph, edges="links")
 
@@ -94,15 +144,12 @@ def load_json(filename):
     with open(filename) as f:
         js_graph = json.load(f)
 
-    # This is important for nx versionning retrocompatibility
-    if nx.__version__ <= "2.8":
+    if _NX_VERSION <= (2, 8):
         from networkx.readwrite import json_graph
 
         out_graph = json_graph.node_link_graph(js_graph)
-
-    elif nx.__version__ <= "3.3":
+    elif _NX_VERSION <= (3, 3):
         out_graph = nx.node_link_graph(js_graph, link="links")
-
     else:
         out_graph = nx.node_link_graph(js_graph, edges="links")
     return out_graph
@@ -117,10 +164,27 @@ def load_graph(filename, multigraph=False):
 
     :return: networkx DiGraph object
     """
-    if str(filename).endswith("json"):
-        graph = load_json(filename)
-    elif str(filename).endswith("p"):
-        pickled = pickle.load(open(filename, "rb"))
+    fname_str = str(filename)
+    if fname_str.endswith("json"):
+        if not multigraph:
+            with open(filename) as f:
+                js_graph = json.load(f)
+            if js_graph.get("directed", True):
+                graph = _node_link_json_to_simple_digraph(js_graph)
+            else:
+                if _NX_VERSION <= (2, 8):
+                    from networkx.readwrite import json_graph
+
+                    graph = json_graph.node_link_graph(js_graph)
+                elif _NX_VERSION <= (3, 3):
+                    graph = nx.node_link_graph(js_graph, link="links")
+                else:
+                    graph = nx.node_link_graph(js_graph, edges="links")
+        else:
+            graph = load_json(filename)
+    elif fname_str.endswith("p"):
+        with open(filename, "rb") as f:
+            pickled = pickle.load(f)
         # Depending on the data versionning, the object contained in the pickles is
         # - a graph with noderings in the nodes
         # - a dict {graph: , rings: }
@@ -132,14 +196,13 @@ def load_graph(filename, multigraph=False):
                 nx.set_node_attributes(G=graph, name=f"{ring_type}_annots", values=noderings)
         else:
             graph = pickled
+        if not multigraph and isinstance(graph, nx.MultiDiGraph):
+            graph = multigraph_to_simple(graph)
     else:
         raise NotImplementedError("We have not implemented this data format yet")
 
-    if not multigraph and isinstance(graph, nx.MultiDiGraph):
-        graph = multigraph_to_simple(graph)
-
     # 1.0.0 compatibility patch
-    if isinstance(graph.graph["pdbid"], list):
+    if isinstance(graph.graph.get("pdbid"), list):
         graph.graph["pdbid"] = graph.graph["pdbid"][0]
     return graph
 
@@ -169,11 +232,13 @@ def get_all_existing(dataset_path: os.PathLike, all_rnas: list[str] | None = Non
     _, extension = get_name_extension(potential_rnas[0])
 
     # By default, return a sorted listdir
+    ext_len = len(extension)
     if all_rnas is None:
-        return [Path(g).stem for g in potential_rnas], extension
+        return [g[:-ext_len] if g.endswith(extension) else Path(g).stem for g in potential_rnas], extension
 
-    # Filter out existing ones, and print message if there is a difference
-    existing_all_rnas = [g_name for g_name in all_rnas if os.path.exists(Path(dataset_path) / f"{g_name}{extension}")]
+    # Filter out existing ones in O(1) using the already-listed directory entries
+    potential_set = set(potential_rnas)
+    existing_all_rnas = [g_name for g_name in all_rnas if f"{g_name}{extension}" in potential_set]
     missing = set(all_rnas) - set(existing_all_rnas)
     size_diff = len(all_rnas) - len(existing_all_rnas)
     if size_diff > 0:
@@ -246,20 +311,23 @@ def download(url, path=None, overwrite=True, retries=5, verify_ssl=True, log=Tru
                 total_length = int(r.headers.get("content-length"))
                 with open(fname, "wb") as f:
                     dl = 0
-                    for chunk in r.iter_content(chunk_size=1024):
-                        dl += len(chunk)
+                    last_done = -1
+                    for chunk in r.iter_content(chunk_size=65536):
                         if chunk:  # filter out keep-alive new chunks
+                            dl += len(chunk)
                             f.write(chunk)
                             done = int(50 * dl / total_length)
-                            sys.stdout.write(
-                                "\r[%s%s] %.2f %%"
-                                % (
-                                    "=" * done,
-                                    " " * (50 - done),
-                                    dl / total_length * 100,
-                                ),
-                            )
-                            sys.stdout.flush()
+                            if done != last_done:
+                                last_done = done
+                                sys.stdout.write(
+                                    "\r[%s%s] %.2f %%"
+                                    % (
+                                        "=" * done,
+                                        " " * (50 - done),
+                                        dl / total_length * 100,
+                                    ),
+                                )
+                                sys.stdout.flush()
                 break
             except Exception as e:
                 print(e)
@@ -414,8 +482,8 @@ def get_rna_list(nr_only=False):
         response_dict = json.loads(r.text)
         ids = [p.lower() for p in response_dict["result_set"]]
         if nr_only:
-            nr_chains = [c.lower() for c in get_NRchains("4.0A")]
-            ids = [pdbid.lower() for pdbid in ids if pdbid in nr_chains]
+            nr_chains = {c.lower() for c in get_NRchains("4.0A")}
+            ids = [pdbid for pdbid in ids if pdbid in nr_chains]
     except Exception as e:
         print("An error occured when querying RCSB or BGSU Atlas")
         print(r.text)
@@ -530,8 +598,9 @@ def update_RNApdb(pdir, nr_only=True, rna_list=None, debug=False):
 
     # Remove Obsolete entries
     obsolete_dir = os.path.join(pdir, "obsolete")
+    obsolete_set = set(obsolete)
     for cif in os.listdir(pdir):
-        if cif[-8:-4].upper() in set(obsolete):
+        if cif[-8:-4].upper() in obsolete_set:
             os.rename(os.path.join(pdir, cif), os.path.join(obsolete_dir, cif))
 
     return rna
