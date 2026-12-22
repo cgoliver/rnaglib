@@ -323,6 +323,27 @@ class TestForgiAnnotation(unittest.TestCase):
         # unknown node from the helper ignored, unannotated node set to None
         self.assertEqual(nx.get_node_attributes(G, "secondary_element"), {"x.A.1": "stem", "x.A.2": None})
 
+    def test_shipped_helper_exists_and_annotates_real_cif(self):
+        import importlib.util
+
+        self.assertTrue(f2g._FORGI_HELPER.is_file())
+        forgi_python = os.environ.get("FORGI_PYTHON")
+        if not forgi_python:
+            if importlib.util.find_spec("forgi") is None:
+                self.skipTest("forgi not installed and FORGI_PYTHON not set")
+            forgi_python = sys.executable
+        cif_path = STRUCTURES / "1fmn.cif"
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FORGI_PYTHON", None)
+            G = f2g.fr3d_to_graph(cif_path)
+        self.assertIsNotNone(G)
+        with mock.patch.dict(os.environ, {"FORGI_PYTHON": forgi_python}):
+            f2g._forgi_annotate_sse(G, cif_path, "1fmn")
+        valid = {"stem", "hairpin", "internal", "junction", "five_prime_end", "three_prime_end"}
+        assigned = {v for v in nx.get_node_attributes(G, "secondary_element").values() if v is not None}
+        self.assertTrue(assigned, "expected non-empty secondary_element annotations from _forgi_helper.py")
+        self.assertTrue(assigned.issubset(valid))
+
 
 # --------------------------------------------------------------------------- end-to-end on a synthetic mmCIF file
 _ATOM_COLUMNS = ["group_PDB", "id", "type_symbol", "label_atom_id", "label_alt_id", "label_comp_id",
