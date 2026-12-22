@@ -47,13 +47,12 @@ class ClusterSplitter(Splitter):
             _, label_counts = label_counter(dataset)
         else:
             label_counts = None
-        # print(f"dataset:{dataset}")
-        # print(f"label_counts:{label_counts}")
-        named_clusters = []
-        for cluster in clusters:
-            named_clusters.append([dataset[i]["rna"].name for i in cluster])
-        # print(f"names:{named_clusters}")
-        # print(f"clusters: {clusters}")
+        # Read RNA names in O(N) directly from dataset.all_rnas instead of reloading JSONs from disk
+        if hasattr(dataset, "all_rnas"):
+            all_names = [dataset.all_rnas.inv[i] for i in range(len(dataset))]
+        else:
+            all_names = [dataset[i]["rna"].name for i in range(len(dataset))]
+        named_clusters = [[all_names[i] for i in cluster] for cluster in clusters]
         train, val, test = self.balancer(
             named_clusters,
             label_counts,
@@ -72,22 +71,12 @@ class ClusterSplitter(Splitter):
         balanced = self.balanced if not self.debug else 0
         if balanced:
             print("Computing balanced clusters...")
-            # Here we need to choose from clusters keeping labels in account.
-            # Like Plinder, we should (potentially) make sure that singleton
-            # clusters don't go into test in a second step.
-            # First, we need to know what the label balance is
             labelcounts = []
             for cluster in clusters:
-                # Summing all the label counts from each element of the cluster
-                # print(f"cluster:{cluster}")
-
-                labelcount = sum([label_counts[i] for i in cluster], Counter())
-                # print(f"labelcount:{labelcount}")
+                labelcount = Counter()
+                for member in cluster:
+                    labelcount.update(label_counts[member])
                 labelcounts.append(labelcount)
-
-            # overall_counts = reduce(lambda x, y: x + y, labelcounts)
-            # print(f"overall_counts:{overall_counts}")
-            # print(f"balanced:{self.balanced}")
         else:
             labelcounts = [Counter({0: len(c)}) for c in clusters]
         train, val, test, metrics = assign_clusters(
@@ -95,11 +84,21 @@ class ClusterSplitter(Splitter):
         )
         print("Done.")
 
-        # print(f"metrics:{metrics}")
+        train_names = {name for cluster in train for name in cluster}
+        val_names = {name for cluster in val for name in cluster}
+        test_names = {name for cluster in test for name in cluster}
+        if hasattr(dataset, "all_rnas"):
+            inv = dataset.all_rnas.inv
+            return (
+                [x for x in range(len(dataset)) if inv[x] in train_names],
+                [x for x in range(len(dataset)) if inv[x] in val_names],
+                [x for x in range(len(dataset)) if inv[x] in test_names],
+            )
+        all_names = [dataset[x]["rna"].name for x in range(len(dataset))]
         return (
-            [x for x in range(len(dataset)) if dataset[x]["rna"].name in sum(train, [])],
-            [x for x in range(len(dataset)) if dataset[x]["rna"].name in sum(val, [])],
-            [x for x in range(len(dataset)) if dataset[x]["rna"].name in sum(test, [])],
+            [x for x in range(len(dataset)) if all_names[x] in train_names],
+            [x for x in range(len(dataset)) if all_names[x] in val_names],
+            [x for x in range(len(dataset)) if all_names[x] in test_names],
         )
 
     def cluster_split(
@@ -138,10 +137,9 @@ class ClusterSplitter(Splitter):
         adjacency_matrix = (similarity_matrix >= self.similarity_threshold).astype(int)
         n_components, labels = connected_components(adjacency_matrix)
 
-        neighbors = []
-        for i in range(n_components):
-            neighborhood = np.where(labels == i)[0].tolist()
-            neighbors.append(neighborhood)
+        neighbors = [[] for _ in range(n_components)]
+        for idx, comp_id in enumerate(labels.tolist()):
+            neighbors[comp_id].append(idx)
 
         print(f"We have {len(neighbors)} clusters.")
         return neighbors

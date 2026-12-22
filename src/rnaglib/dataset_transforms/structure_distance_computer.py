@@ -96,5 +96,9 @@ class StructureDistanceComputer(DistanceComputer):
         keep_idx = np.where(row_nan_count != sim_mat.shape[0] - 1)[0]
         sim_mat = sim_mat[keep_idx][:, keep_idx]
 
-        keep_dataset_names = [rna["rna"].name for i, rna in enumerate(dataset) if i in keep_idx]
+        if hasattr(dataset, "all_rnas"):
+            keep_dataset_names = [dataset.all_rnas.inv[int(i)] for i in keep_idx]
+        else:
+            keep_set = set(keep_idx.tolist())
+            keep_dataset_names = [rna["rna"].name for i, rna in enumerate(dataset) if i in keep_set]
         return sim_mat, keep_dataset_names

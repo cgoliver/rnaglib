@@ -22,8 +22,10 @@ def pdb_sel_to_rfam():
     script_dir = os.path.dirname(os.path.abspath(__file__))
     file_name = os.path.join(script_dir, "Rfam.pdb")
     df = pd.read_csv(file_name, sep='\t')
-    df['pdbsel'] = df.apply(lambda row: f"{row['pdb_id']}_{row['chain']}_{row['pdb_start']}_{row['pdb_end']}",
-        axis=1)
+    df['pdbsel'] = (
+        df['pdb_id'].astype(str) + "_" + df['chain'].astype(str) + "_"
+        + df['pdb_start'].astype(str) + "_" + df['pdb_end'].astype(str)
+    )
     df = df[['pdbsel', 'pdb_id', 'rfam_acc']]
     return df
 
