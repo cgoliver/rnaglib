@@ -116,3 +116,46 @@ class TaskTest(unittest.TestCase):
             env=env,
         )
         self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_inverse_folding_two_tier_usalign_rule(self):
+        import numpy as np
+        from rnaglib.dataset_transforms import ClusterSplitter
+        from rnaglib.tasks.RNA_IF.inverse_folding import _two_tier_usalign_similarity
+
+        # 4 RNAs: [0]=16nt short helix, [1]=18nt short fold, [2]=20nt boundary fragment, [3]=120nt full fold
+        lengths = np.array([16, 18, 20, 120])
+        tm_long = np.array([
+            [1.0, 0.50, 0.20, 0.15],  # (0,1): exact long_tm=0.50 -> MUST link even though min_len < 20
+            [0.50, 1.0, 0.20, 0.25],
+            [0.20, 0.20, 1.0, 0.25],
+            [0.15, 0.25, 0.25, 1.0],
+        ], dtype=np.float64)
+        tm_short = np.array([
+            [1.0, 0.60, 0.85, 0.85],  # (0,2), (0,3): 16nt < 20nt -> must NOT link even with short_tm=0.85
+            [0.60, 1.0, 0.85, 0.85],  # (1,2), (1,3): 18nt < 20nt -> must NOT link
+            [0.85, 0.85, 1.0, 0.70],  # (2,3): exact boundary min_len=20 and short_tm=0.70 -> MUST link
+            [0.85, 0.85, 0.70, 1.0],
+        ], dtype=np.float64)
+        sim = _two_tier_usalign_similarity(
+            tm_long, tm_short, lengths, molecule_tm=0.5, fragment_tm=0.7, fragment_min_len=20
+        )
+        # Matrix invariants
+        np.testing.assert_allclose(np.diag(sim), 1.0)
+        np.testing.assert_allclose(sim, sim.T)
+        self.assertTrue(((sim >= 0.0) & (sim <= 1.0)).all())
+
+        # Exact two-tier semantics
+        self.assertGreaterEqual(sim[0, 1], 0.5)  # global fold tier (min_len < 20 still links when long_tm >= 0.5)
+        self.assertLess(sim[0, 2], 0.5)          # short helix must not bridge
+        self.assertLess(sim[0, 3], 0.5)          # short helix must not bridge
+        self.assertLess(sim[1, 3], 0.5)          # <20nt fragment must not bridge
+        self.assertGreaterEqual(sim[2, 3], 0.5)  # exact boundary (min_len=20, short_tm=0.70) must link
+
+        # Verify ClusterSplitter clusters {0,1} and {2,3} cleanly from 1 - sim
+        class _DummyDS:
+            def __init__(self, dist):
+                self.distances = {"USalign": dist}
+        clusters = ClusterSplitter(distance_name="USalign", similarity_threshold=0.5).cluster_split(
+            _DummyDS(1.0 - sim), frac=0, split=False
+        )
+        self.assertEqual(sorted(sorted(c) for c in clusters), [[0, 1], [2, 3]])
