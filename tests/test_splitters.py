@@ -1,3 +1,4 @@
+import shutil
 import tempfile
 import unittest
 
@@ -23,6 +24,7 @@ class SplitterTest(unittest.TestCase):
         train, val, test = splitter(self.dataset)
         self.check_splits(train, val, test)
 
+    @unittest.skipUnless(shutil.which("USalign") is not None, "USalign is not installed")
     def test_USalignSplitter(self):
         distance_computer = StructureDistanceComputer(name="USalign", structures_path=self.dataset.structures_path)
         splitter = ClusterSplitter(similarity_threshold=0.7, distance_name="USalign", debug=True)
@@ -30,6 +32,7 @@ class SplitterTest(unittest.TestCase):
         train, val, test = splitter(self.dataset)
         self.check_splits(train, val, test)
 
+    @unittest.skipUnless(shutil.which("cd-hit") is not None, "cd-hit is not installed")
     def test_CDHitSplitter(self):
         distance_computer = CDHitComputer(similarity_threshold=0.7)
         splitter = ClusterSplitter(similarity_threshold=0.7, distance_name="cd_hit", debug=True)
