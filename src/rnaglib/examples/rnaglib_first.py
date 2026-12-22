@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Minimal end-to-end example: predict protein-binding nucleotides with a PyG RGCN."""
+"""Minimal end-to-end example: learn protein-binding preferences from nucleotide
+identity and 2.5D RNA graph structure with a PyTorch Geometric RGCN.
+
+To do so, we choose input features and targets, wrap an ``RNADataset`` in a
+``DataLoader``, build a node-level RGCN model, and run a short training loop.
+"""
 
 import argparse
 
@@ -19,6 +24,7 @@ def main(argv=None):
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (default: 1e-3).")
     args = parser.parse_args(argv)
 
+    # 1. Choose node features, targets, and graph representation, then build the dataset
     features_computer = FeaturesComputer(
         nt_features="nt_code",
         nt_targets="protein_binding",
@@ -30,6 +36,7 @@ def main(argv=None):
         representations=[graph_rep],
     )
 
+    # 2. Split into train/validation subsets and build PyTorch DataLoaders with Collater
     train_idx, val_idx, _ = RandomSplitter()(dataset)
     train_ds = dataset.subset(train_idx)
     val_ds = dataset.subset(val_idx)
@@ -38,6 +45,7 @@ def main(argv=None):
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, collate_fn=collater)
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, collate_fn=collater)
 
+    # 3. Define a node-level binary RGCN model and configure its optimizer and loss
     model = PygModel(
         num_node_features=features_computer.input_dim,
         num_classes=2,
@@ -45,6 +53,7 @@ def main(argv=None):
     )
     model.configure_training(learning_rate=args.lr)
 
+    # 4. Run the supervised training and validation loop
     for epoch in range(args.epochs):
         model.train()
         total_loss = 0.0

@@ -48,8 +48,8 @@ Standard node attributes in database ``v3.1.0`` include:
 * ``'xyz_P'``: (``list[float]`` or ``None``) 3D coordinates of the phosphorus (``P``) atom
 * ``'xyz_centroid'``: (``list[float]``) 3D centroid coordinates of the residue heavy atoms
 * ``'heavy_atoms'``: (``dict[str, list[float]]``, optional) all heavy-atom coordinates when built with ``--atom_coords_to_store all_atom``
-* ``'binding_small-molecule-4.0A'``, ``'binding_small-molecule-6.0A'``, ``'binding_small-molecule-8.0A'``: (``str`` or ``None``) small-molecule ligand ID within 4/6/8 Å (excluding crystallization additives)
-* ``'binding_ion-4.0A'`` / ``'binding_ion_4.0A'``, ``'binding_ion_6.0A'``, ``'binding_ion_8.0A'``: (``str`` or ``None``) bound ion ID within 4/6/8 Å
+* ``'binding_small-molecule-4.0A'``, ``'binding_small-molecule-6.0A'``, ``'binding_small-molecule-8.0A'``: (``dict`` or ``None``) small-molecule ligand info (``{'name': <CCD code>, 'id': <biopython_id>}``) within 4/6/8 Å (excluding crystallization additives)
+* ``'binding_ion_4.0A'``, ``'binding_ion_6.0A'``, ``'binding_ion_8.0A'``: (``str`` or ``None``) bound ion ID within 4/6/8 Å
 * ``'protein_binding'``: (``bool``) whether the residue contacts a protein chain
 * ``'protein_binding_chains'``: (``list[str]``) contacting protein chain IDs
 * ``'protein_content'``, ``'protein_content_4.0'``, ``'protein_content_6.0'``, ``'protein_content_8.0'``: (``int`` or ``float``) number/count of contacting protein atoms/residues at 4/6/8 Å

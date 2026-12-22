@@ -126,11 +126,13 @@ We will iterate over all available non-redundant RNAs and extract residues near 
         pockets = []
         for item in dataset:
             G = item['rna']
+            # select residues within 6.0 A of a small-molecule ligand
             pocket = [
                 n for n, data in G.nodes(data=True)
                 if data.get('binding_small-molecule-6.0A') is not None
             ]
             if pocket:
+                # sample the same number of random nucleotides as a control
                 non_pocket = random.sample(list(G.nodes()), k=len(pocket))
                 pockets.append((pocket, non_pocket, G))
 
@@ -145,10 +147,12 @@ Namely, what base pair types and secondary structure elements they are involved 
         for pocket, non_pocket, G in pockets:
             for is_pocket, residues in ((True, pocket), (False, non_pocket)):
                 for nt in residues:
+                    # add LW edge type of all base pairs incident to this residue
                     bps.extend([
                         {'bp_type': data['LW'], 'is_pocket': is_pocket}
                         for _, data in G[nt].items() if 'LW' in data
                     ])
+                    # extract secondary structure element type (e.g. 'stem', 'hairpin')
                     sse_val = G.nodes[nt].get('secondary_element')
                     if sse_val is not None:
                         sses.append({
