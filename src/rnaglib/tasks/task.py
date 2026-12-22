@@ -273,6 +273,25 @@ class Task:
         """
         self.set_datasets(recompute=recompute)
 
+        cached_datasets = [
+            ds for ds in (self.train_dataset, self.val_dataset, self.test_dataset)
+            if getattr(ds, "cache_representations", False)
+        ]
+        if cached_datasets:
+            for ds in cached_datasets:
+                if hasattr(ds, "_validate_cacheable_transforms"):
+                    ds._validate_cacheable_transforms()
+            if dataloader_kwargs.get("num_workers", 0) > 0:
+                import warnings
+                warnings.warn(
+                    "Using dataset.cache_representations=True with num_workers > 0 is typically much slower "
+                    "than num_workers=0 (due to per-worker cache duplication and IPC pickling of cached items, "
+                    "including raw nx.Graph objects) and multiplies cache RAM by num_workers. "
+                    "Prefer num_workers=0 when caching representations.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+
         # If no collater is provided we need one
         if "collate_fn" not in dataloader_kwargs:
             collater = Collater(self.train_dataset)
@@ -280,9 +299,10 @@ class Task:
 
         # Now build the loaders
         self.train_dataloader = DataLoader(dataset=self.train_dataset, **dataloader_kwargs)
-        dataloader_kwargs["shuffle"] = False
-        self.val_dataloader = DataLoader(dataset=self.val_dataset, **dataloader_kwargs)
-        self.test_dataloader = DataLoader(dataset=self.test_dataset, **dataloader_kwargs)
+        val_kwargs = dict(dataloader_kwargs)
+        val_kwargs["shuffle"] = False
+        self.val_dataloader = DataLoader(dataset=self.val_dataset, **val_kwargs)
+        self.test_dataloader = DataLoader(dataset=self.test_dataset, **val_kwargs)
 
     def get_split_loaders(self, recompute=False, **dataloader_kwargs):
         # If dataloaders were not already precomputed or if we want to recompute them to account

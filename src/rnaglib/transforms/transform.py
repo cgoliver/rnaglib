@@ -28,6 +28,8 @@ class Transform:
 
     """
 
+    is_stochastic: bool = False
+
     def __init__(
             self,
             parallel: bool = False,

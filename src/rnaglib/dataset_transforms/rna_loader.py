@@ -1,3 +1,5 @@
+import warnings
+
 import torch
 from torch.utils.data import DataLoader
 
@@ -13,9 +15,12 @@ class Collater:
 
     def __init__(self, dataset):
         """ Initialize a Collater object.
+        :param dataset: RNADataset whose representations will be batched.
         :return: a picklable python function that can be called on a batch by Pytorch loaders
         """
-        self.dataset = dataset
+        # Store only the representations list (not the full dataset) so multiprocessing
+        # spawn workers do not pickle the dataset twice.
+        self.representations = list(dataset.representations)
 
     def __call__(self, samples):
         """
@@ -24,7 +29,7 @@ class Collater:
 
         """
         batch = dict()
-        for representation in self.dataset.representations:
+        for representation in self.representations:
             representation_samples = [sample.pop(representation.name) for sample in samples]
             batched_representation = representation.batch(representation_samples)
             batch[representation.name] = batched_representation
@@ -54,6 +59,19 @@ def get_loader(dataset,
     :return: torch.utils.data.DataLoader
 
     """
+    if getattr(dataset, "cache_representations", False):
+        if hasattr(dataset, "_validate_cacheable_transforms"):
+            dataset._validate_cacheable_transforms()
+        if num_workers > 0:
+            warnings.warn(
+                "Using dataset.cache_representations=True with num_workers > 0 is typically much slower "
+                "than num_workers=0 (due to per-worker cache duplication and IPC pickling of cached items, "
+                "including raw nx.Graph objects) and multiplies cache RAM by num_workers. "
+                "Prefer num_workers=0 when caching representations.",
+                UserWarning,
+                stacklevel=2,
+            )
+
     persistent_workers = False if num_workers == 0 else persistent_workers
 
     collater = Collater(dataset=dataset)
@@ -103,6 +121,19 @@ def get_inference_loader(list_to_predict,
     """
     if (dataset is None and data_path is None) or (dataset is not None and data_path is not None):
         raise ValueError("To create an inference loader please provide either an existing dataset or a data path")
+
+    if dataset is not None and getattr(dataset, "cache_representations", False):
+        if hasattr(dataset, "_validate_cacheable_transforms"):
+            dataset._validate_cacheable_transforms()
+        if num_workers > 0:
+            warnings.warn(
+                "Using dataset.cache_representations=True with num_workers > 0 is typically much slower "
+                "than num_workers=0 (due to per-worker cache duplication and IPC pickling of cached items, "
+                "including raw nx.Graph objects) and multiplies cache RAM by num_workers. "
+                "Prefer num_workers=0 when caching representations.",
+                UserWarning,
+                stacklevel=2,
+            )
 
     subset = dataset.subset(list_to_predict)
     collater = Collater(subset)
