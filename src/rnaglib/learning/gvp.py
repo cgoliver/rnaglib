@@ -28,7 +28,7 @@ class GVPModel(torch.nn.Module):
         num_layers=2,
         dropout_rate=0.5,
         multi_label=False,
-        final_activation="sigmoid",
+        final_activation=None,
         device=None,
         node_in_dim=(4,2),
         node_h_dim=(4,2),
@@ -90,6 +90,7 @@ class GVPModel(torch.nn.Module):
             elif final_activation == "softmax":
                 self.final_activation = torch.nn.Softmax(dim=1)
             else:
+                # Default: raw logits for CrossEntropyLoss; inference() applies softmax for probs
                 self.final_activation = torch.nn.Identity()
 
         self.optimizer = None
@@ -130,14 +131,14 @@ class GVPModel(torch.nn.Module):
         self.optimizer = torch.optim.Adam(self.parameters(), lr=learning_rate)
 
     def compute_loss(self, out, target):
-        # If just two classes, flatten outputs since BCE behavior expects equal dimensions and CE (N,k):(N)
-        # Otherwise CE expects long as outputs
+        # BCEWithLogitsLoss expects float targets (and flat binary outputs); CrossEntropyLoss expects long targets
         if self.multi_label:
             target = target.float()
-            pass
+        elif self.num_classes == 2:
+            out = out.flatten()
+            target = target.float()
         else:
-            if self.num_classes == 2:
-                out = out.flatten()
+            target = target.long()
         loss = self.criterion(out, target)
         return loss
 
@@ -146,7 +147,7 @@ class GVPModel(torch.nn.Module):
             self.configure_training()
 
         # Set class weights for binary classification based on actual distribution
-        if self.num_classes == 2:
+        if not self.multi_label and self.num_classes == 2:
             neg_count = float(task.metadata["class_distribution"][0])
             pos_count = float(task.metadata["class_distribution"][1])
             pos_weight = torch.tensor(np.sqrt(neg_count / pos_count)).to(self.device)
@@ -199,9 +200,13 @@ class GVPModel(torch.nn.Module):
                 loss = self.compute_loss(out, labels)
                 total_loss += loss.item()
 
-                # For binary/multilabel, threshold the logits at 0 (equivalent to prob > 0.5 after sigmoid)
-                preds = (out > 0).float() if (self.multi_label or self.num_classes == 2) else out.argmax(dim=1)
-                probs = out
+                # For binary/multilabel, threshold raw logits at 0 (equivalent to prob > 0.5 after sigmoid)
+                if self.multi_label or self.num_classes == 2:
+                    preds = (out > 0).float()
+                    probs = torch.sigmoid(out) if isinstance(self.final_activation, torch.nn.Identity) else out
+                else:
+                    preds = out.argmax(dim=1)
+                    probs = torch.softmax(out, dim=1) if isinstance(self.final_activation, torch.nn.Identity) else out
 
                 probs = tonumpy(probs)
                 preds = tonumpy(preds)

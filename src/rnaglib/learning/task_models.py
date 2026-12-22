@@ -49,7 +49,7 @@ class PygModel(torch.nn.Module):
         hidden_channels=128,
         dropout_rate=0.5,
         multi_label=False,
-        final_activation="sigmoid",
+        final_activation=None,
         layer_type="rgcn",
         num_edge_features=64,
         device=None
@@ -69,13 +69,6 @@ class PygModel(torch.nn.Module):
         self.convs = torch.nn.ModuleList()
         self.bns = torch.nn.ModuleList()
         self.dropouts = torch.nn.ModuleList()
-
-        if final_activation == "sigmoid":
-            self.final_activation = torch.nn.Sigmoid()
-        elif final_activation == "softmax":
-            self.final_activation = torch.nn.Softmax(dim=1)
-        else:
-            self.final_activation = torch.nn.Identity()
 
         # Input layer
 
@@ -110,7 +103,7 @@ class PygModel(torch.nn.Module):
             self.final_linear = torch.nn.Linear(self.hidden_channels, self.num_classes)
             self.criterion = torch.nn.BCEWithLogitsLoss()
             self.final_activation = torch.nn.Identity()  # Use Identity for multi-label
-        elif num_classes == 2:
+        elif self.num_classes == 2:
             self.final_linear = torch.nn.Linear(self.hidden_channels, 1)
             # Weight will be set in train_model based on actual class distribution
             self.criterion = torch.nn.BCEWithLogitsLoss()
@@ -123,6 +116,7 @@ class PygModel(torch.nn.Module):
             elif final_activation == "softmax":
                 self.final_activation = torch.nn.Softmax(dim=1)
             else:
+                # Default: raw logits for CrossEntropyLoss; inference() applies softmax for probs
                 self.final_activation = torch.nn.Identity()
 
         self.optimizer = None
@@ -209,13 +203,14 @@ class PygModel(torch.nn.Module):
             if out.size(0) == 0:
                 return torch.tensor(0.0, device=out.device, requires_grad=True)
             
-        # If just two classes, flatten outputs since BCE behavior expects equal dimensions and CE (N,k):(N)
-        # Otherwise CE expects long as outputs
-        if not self.multi_label:
-            if self.num_classes == 2:
-                out = out.flatten()
-            else:
-                target = target.long()
+        # BCEWithLogitsLoss expects float targets (and flat binary outputs); CrossEntropyLoss expects long targets
+        if self.multi_label:
+            target = target.float()
+        elif self.num_classes == 2:
+            out = out.flatten()
+            target = target.float()
+        else:
+            target = target.long()
         loss = self.criterion(out, target)
         if weighted:
             batch_class_distribution = {i: (target == i).sum().item() for i in range(metadata['num_classes'])}
@@ -293,9 +288,13 @@ class PygModel(torch.nn.Module):
                     loss = self.compute_loss(out, labels)
                 total_loss += loss.item()
 
-                # For binary/multilabel, threshold the logits at 0 (equivalent to prob > 0.5 after sigmoid)
-                preds = (out > 0).float() if (self.multi_label or self.num_classes == 2) else out.argmax(dim=1)
-                probs = out
+                # For binary/multilabel, threshold raw logits at 0 (equivalent to prob > 0.5 after sigmoid)
+                if self.multi_label or self.num_classes == 2:
+                    preds = (out > 0).float()
+                    probs = torch.sigmoid(out) if isinstance(self.final_activation, torch.nn.Identity) else out
+                else:
+                    preds = out.argmax(dim=1)
+                    probs = torch.softmax(out, dim=1) if isinstance(self.final_activation, torch.nn.Identity) else out
 
                 probs = tonumpy(probs)
                 preds = tonumpy(preds)

@@ -159,3 +159,41 @@ class TaskTest(unittest.TestCase):
             _DummyDS(1.0 - sim), frac=0, split=False
         )
         self.assertEqual(sorted(sorted(c) for c in clusters), [[0, 1], [2, 3]])
+
+    def test_multiclass_logits_and_probabilities_pyg_and_gvp(self):
+        import numpy as np
+        from rnaglib.learning.gvp import GVPModel
+
+        pyg_mc = PygModel(num_node_features=4, num_classes=4, hidden_channels=8, num_layers=1)
+        gvp_mc = GVPModel(num_classes=4, num_layers=1)
+        self.assertIsInstance(pyg_mc.final_activation, torch.nn.Identity)
+        self.assertIsInstance(gvp_mc.final_activation, torch.nn.Identity)
+
+        # Confident raw logits achieve near-0 CrossEntropyLoss (unlike sigmoid-squashed outputs floored at ~0.744)
+        confident_logits = torch.tensor([[10.0, -10.0, -10.0, -10.0], [-10.0, 10.0, -10.0, -10.0]])
+        targets_float = torch.tensor([0.0, 1.0])
+        self.assertLess(pyg_mc.compute_loss(confident_logits, targets_float).item(), 1e-3)
+        self.assertLess(gvp_mc.compute_loss(confident_logits, targets_float).item(), 1e-3)
+
+        # End-to-end multiclass InverseFolding evaluation must produce normalized probabilities and valid AUC
+        with tempfile.TemporaryDirectory() as tmp:
+            ta = InverseFolding(root=tmp, recompute=True, **self.default_dataset_params)
+            ta.add_representation(GraphRepresentation(framework="pyg"))
+            ta.get_split_loaders(batch_size=4)
+            model = PygModel.from_task(ta, hidden_channels=16, num_layers=1)
+            self.assertIsInstance(model.final_activation, torch.nn.Identity)
+            _, preds, probs, labels = model.inference(ta.val_dataloader)
+            for p in probs:
+                np.testing.assert_allclose(p.sum(axis=1), 1.0, atol=1e-5)
+            metrics = model.evaluate(ta, split="val")
+            self.assertIn("global_mean_auc", metrics)
+            self.assertTrue(0.0 <= metrics["global_mean_auc"] <= 1.0)
+
+            # Base ClassificationTask.compute_one_metric() requires row-normalized probs for multiclass roc_auc_score
+            from rnaglib.tasks.task import ClassificationTask
+            flat_preds = np.concatenate(preds)
+            flat_probs = np.concatenate(probs)
+            flat_labels = np.concatenate(labels)
+            base_metrics = ClassificationTask.compute_one_metric(ta, flat_preds, flat_probs, flat_labels)
+            self.assertIn("auc", base_metrics)
+            self.assertTrue(0.0 <= base_metrics["auc"] <= 1.0)
