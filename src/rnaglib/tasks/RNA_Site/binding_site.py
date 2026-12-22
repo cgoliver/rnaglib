@@ -120,15 +120,17 @@ class BindingSite(ResidueClassificationTask):
     :param float cutoff: distance (in Angstroms) between an RNA atom and any small molecule atom below which the RNA residue is considered as part of a binding site (4.0, 6.0 or 8.0, default 6.0)
     :param tuple[int] size_thresholds: range of RNA sizes to keep in the task dataset (default (15, 500))
     :param graph_path: folder of rnaglib graphs to build the task from (None: the default rnaglib download)
+    :param str redundancy: redundancy mode passed to :class:`~rnaglib.dataset.RNADataset` (default ``"all"``)
     """
     input_var = "nt_code"
     name = "rna_site"
     version = TASKS_DATA_VERSION
     default_metric = "balanced_accuracy"
 
-    def __init__(self, cutoff=6.0, size_thresholds=(15, 500), graph_path=None, **kwargs):
+    def __init__(self, cutoff=6.0, size_thresholds=(15, 500), graph_path=None, redundancy="all", **kwargs):
         self.target_var = f"binding_small-molecule-{cutoff}A"
         self.graph_path = graph_path
+        self.redundancy = redundancy
         meta = {"multi_label": False}
         super().__init__(additional_metadata=meta, size_thresholds=size_thresholds, **kwargs)
 
@@ -142,7 +144,13 @@ class BindingSite(ResidueClassificationTask):
         rna_filter = ResidueAttributeFilter(attribute=self.target_var, value_checker=lambda val: val is not None, aggregation_mode="min_valid", min_valid=10)
         connected_components_partition = ConnectedComponentPartition()
 
-        dataset = RNADataset(dataset_path=self.graph_path, debug=self.debug, in_memory=self.in_memory, redundancy="all", version=self.version)
+        dataset = RNADataset(
+            dataset_path=self.graph_path,
+            debug=self.debug,
+            in_memory=self.in_memory,
+            redundancy=self.redundancy,
+            version=self.version,
+        )
         all_rnas = []
         os.makedirs(self.dataset_path, exist_ok=True)
         for rna in tqdm(dataset, total=len(dataset), desc="Processing RNAs"):

@@ -10,7 +10,7 @@ from unittest import mock
 
 import networkx as nx
 
-from rnaglib.tasks import BenchmarkBindingSite, ProteinBindingSite
+from rnaglib.tasks import BenchmarkBindingSite, BindingSite, ProteinBindingSite
 from rnaglib.tasks.RNA_Prot import protein_binding_site as prot_module
 from rnaglib.tasks.RNA_Site import binding_site as site_module
 from rnaglib.transforms import SizeFilter
@@ -71,6 +71,28 @@ class TestBenchmarkBindingSiteCutoff(unittest.TestCase):
 
     def test_default_cutoff_is_6(self):
         self.assertEqual(self.run_process(), {"1abc.A.1", "1abc.A.2", "1abc.A.3"})
+
+
+class TestBindingSiteRedundancy(unittest.TestCase):
+    def test_redundancy_forwarded_to_dataset(self):
+        captured = {}
+
+        def _fake_dataset(**kw):
+            captured.update(kw)
+            return _FakeDataset([])
+
+        for kwargs, expected in (({}, "all"), ({"redundancy": "nr"}, "nr")):
+            captured.clear()
+            task = BindingSite.__new__(BindingSite)
+            with mock.patch.object(site_module.ResidueClassificationTask, "__init__", lambda self, **kw: None):
+                BindingSite.__init__(task, **kwargs)
+            self.assertEqual(task.redundancy, expected)
+            with tempfile.TemporaryDirectory() as tmp:
+                task.debug, task.in_memory, task.dataset_path = True, True, tmp
+                task.size_thresholds = None
+                with mock.patch.object(site_module, "RNADataset", _fake_dataset):
+                    task.process()
+            self.assertEqual(captured["redundancy"], expected)
 
 
 class TestChaperoneRelabelling(unittest.TestCase):
