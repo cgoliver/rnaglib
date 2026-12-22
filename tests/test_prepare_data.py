@@ -148,6 +148,8 @@ class TestChopper(unittest.TestCase):
 
     def test_graph_filter_only_canonical(self):
         G = nx.Graph()
+        for i in range(15):
+            G.add_node(i)
         G.add_edge(1, 2, LW="CWW")
         G.add_edge(2, 3, LW="B35")
         G.add_edge(3, 4, LW="B53")

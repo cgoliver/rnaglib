@@ -800,4 +800,3 @@ def remove_noncanonical_edges(graph: nx.Graph) -> nx.Graph:
         ]
     g_new.remove_edges_from(remove_edges)
     return g_new
-

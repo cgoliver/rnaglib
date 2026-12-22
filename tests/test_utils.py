@@ -44,5 +44,4 @@ class TestUtils(unittest.TestCase):
             self.assertGreater(len(split_paths), 0)
             for p in split_paths:
                 self.assertTrue(Path(p).exists())
-
         

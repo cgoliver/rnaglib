@@ -27,20 +27,23 @@ echo "Using shell config: $SHELLRC"
 if [ "$OS" = "Linux" ] && command -v module &> /dev/null; then
     module load gcc/12 2>/dev/null || true
     if [ -d /usr/lib64 ]; then
-        export LD_LIBRARY_PATH="/usr/lib64:${LD_LIBRARY_PATH:-}"
+        export LD_LIBRARY_PATH="/usr/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
 fi
 
 # Set compiler flags based on OS
 if [ "$OS" = "Darwin" ]; then
     # macOS - prefer Homebrew GCC for OpenMP support
-    if command -v gcc-14 &> /dev/null; then
+    if command -v g++-15 &> /dev/null; then
+        CXX=g++-15
+        USE_OPENMP=1
+    elif command -v g++-14 &> /dev/null; then
         CXX=g++-14
         USE_OPENMP=1
-    elif command -v gcc-13 &> /dev/null; then
+    elif command -v g++-13 &> /dev/null; then
         CXX=g++-13
         USE_OPENMP=1
-    elif command -v gcc-12 &> /dev/null; then
+    elif command -v g++-12 &> /dev/null; then
         CXX=g++-12
         USE_OPENMP=1
     else
@@ -74,6 +77,18 @@ append_path() {
     grep -qxF "$export_cmd" "$SHELLRC" || echo "$export_cmd" >> "$SHELLRC"
 }
 
+download_file() {
+    local url="$1"
+    if command -v wget &> /dev/null; then
+        wget -q "$url"
+    elif command -v curl &> /dev/null; then
+        curl -fsSLO "$url"
+    else
+        echo "Error: neither wget nor curl is installed." >&2
+        exit 1
+    fi
+}
+
 #=============================================================================
 # CD-HIT Install
 #=============================================================================
@@ -83,7 +98,7 @@ CDHIT_DIR="$WORKDIR/cdhit"
 mkdir -p "$CDHIT_DIR"
 (
     cd "$CDHIT_DIR"
-    wget -q https://github.com/weizhongli/cdhit/releases/download/V4.8.1/cd-hit-v4.8.1-2019-0228.tar.gz
+    download_file https://github.com/weizhongli/cdhit/releases/download/V4.8.1/cd-hit-v4.8.1-2019-0228.tar.gz
     tar -xzf cd-hit-v4.8.1-2019-0228.tar.gz
     cd cd-hit-v4.8.1-2019-0228
 
@@ -132,7 +147,7 @@ mkdir -p "$RNAALIGN_DIR"
         cd "$RNAALIGN_DIR"
     else
         cd "$RNAALIGN_DIR"
-        wget -q https://zhanggroup.org/RNA-align/bin/RNAalign.tar.bz2
+        download_file https://zhanggroup.org/RNA-align/bin/RNAalign.tar.bz2
         tar -xjf RNAalign.tar.bz2
         cd RNAalign
     fi
@@ -162,7 +177,7 @@ mkdir -p "$USALIGN_DIR"
         cp -R "${SCRIPT_DIR}/.github/vendor/USalign/." "$USALIGN_DIR/"
     else
         cd "$USALIGN_DIR"
-        wget -q https://zhanggroup.org/US-align/bin/module/USalign.cpp
+        download_file https://zhanggroup.org/US-align/bin/module/USalign.cpp
     fi
     cd "$USALIGN_DIR"
 
