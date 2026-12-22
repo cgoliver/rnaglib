@@ -116,6 +116,14 @@ def filter_cif_with_res(cif_path, keep_residues, out_path, file_type="cif"):
         structure.write_pdb(str(out_path))
 
 
+def _make_gemmi_model(num: int = 1):
+    """Create a gemmi.Model compatible with both gemmi >= 0.7 (int) and gemmi <= 0.6 (str)."""
+    try:
+        return gemmi.Model(num)
+    except TypeError:
+        return gemmi.Model(str(num))
+
+
 def clean_mmcif(
         cif_path: str | os.PathLike,
         output_path: str | os.PathLike = ".",
@@ -131,7 +139,7 @@ def clean_mmcif(
     rna_residues = ["A", "U", "C", "G"]
 
     chain_structure = gemmi.Structure()
-    chain_structure.add_model(gemmi.Model("X"))
+    chain_structure.add_model(_make_gemmi_model(1))
     # Iterate over all models and chains
     paths = []
     for chain in structure[0]:
@@ -203,7 +211,7 @@ def split_mmcif_by_chain(
             continue
         # Create a new structure for the chain
         chain_structure = gemmi.Structure()
-        chain_structure.add_model(gemmi.Model(chain.name))
+        chain_structure.add_model(_make_gemmi_model(1))
 
         # Add the chain to the new structure
         chain_copy = chain.clone()
