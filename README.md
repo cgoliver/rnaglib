@@ -105,7 +105,7 @@ Databases of annotated structures can be downloaded directly from [Zenodo](https
 
 | Version | Date     | Total RNAs | Total Non-Redundant | Non-redundant version | `rnaglib` release / commit |
 ---------|----------|------------|---------------------|-----------------------|----------------------------|
- 3.1.0   | 2026     | Zenodo     | Zenodo              | BGSU NR               | v3.5.0                     |
+ 3.1.0   | 2026     | 10603      | 3289                | BGSU NR               | v3.5.0                     |
  2.0.2   | 25-02-25 | 8441       | 2921                | 3.375                 | ac303c7                    |
  2.0.0   | 12-01-25 | 8305       | 2877                | 3.369                 | 33a9e989                   |
  1.0.0   | 15-02-23 | 5759       | 1176                | 3.269                 | 5446ae2c                   |

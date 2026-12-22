@@ -15,12 +15,11 @@ the inverse folding community.
 
 ## Project Structure
 
-This repository contains four files:
+This repository contains three files:
 
 1. `demo.py`
 2. `inverse_folding.py`
 3. `benchmark_demo.py`
-4. `gRNAde.py`
 
 ### demo.py
 
@@ -31,30 +30,22 @@ It uses an RGCN implemented in the `learning` directory of this repo.
 
 ### inverse_folding.py
 
-This is the task definition using `rnaglib`'s task API. It includes:
+This is the task definition using `rnaglib`'s task API (`InverseFolding` and `gRNAde`). It includes:
 
-- Loading and preprocessing of the entire `rnaglib` database.
-- Creation of a dummy node attribute for node classification.
-- Defines choice of splitting strategy and the model evaluation method.
+- Loading and preprocessing of the entire `rnaglib` database (`15 < len < 300`).
+- Sequence redundancy removal via CD-HIT and two-tier US-align structural similarity clustering (`TM_long >= 0.5` or `TM_short >= 0.7` for chains `>= 20 nt`).
+- Creation of a dummy node attribute for node classification and sequence-recovery evaluation.
+- `gRNAde` (`rna_if_bench`): loads and preprocesses the subset and splits from Joshi et al. (2024/2025).
 
 ### benchmark_demo.py
 
-This file contains a demonstration of how to use the `RNA-Site` task, in the implementation
-of `benchmark_binding_site.py`, using splits from Joshi et al. (2024) to train a simple model.
+This file contains a demonstration of how to use the `gRNAde` (`rna_if_bench`) task, defined in `inverse_folding.py`,
+using splits from Joshi et al. (2024/2025) to train a simple model.
 It trains an RGCN and outputs some performance metrics.
 It can be easily expanded for further model development.
-It also uses an RGCN implemented in the `learning` directory of this repo. 
+It also uses an RGCN implemented in the `learning` directory of this repo.
 This script takes a substantial amount of time to run.
-
-### benchmark_binding_site.py
-
-This is the task definition using `rnaglib`'s task API. It includes:
-
-- Loading and preprocessing of the subset of `rnaglib` dataset that is used in Joshi et al. (2021).
-- Creation of a dummy node attribute for node classification.
-- Defines the splitting strategy used in Joshi et al. (2021) and the model evaluation methods.
 
 ## Usage
 
-To train and evaluate the model, simply run: `python demo.py` or `python benchmark_demo.py` and use the `--frompickle`
-from if you want to use a precomptued task, saving some execution time.
+To train and evaluate the model, simply run: `python demo.py` or `python benchmark_demo.py`.

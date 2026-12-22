@@ -17,47 +17,57 @@ To get a list of all available task IDs::
 
 .. list-table::
    :header-rows: 1
-   :widths: 18 42 22 18
+   :widths: 15 34 18 17 16
 
    * - Task ID
      - Description
      - Class
+     - Size (DB v3.1.0, tr/va/te)
      - Source
    * - ``rna_cm``
      - Prediction of natural chemical modifications at the residue level.
      - ``ChemicalModification``
+     - 72 (50/11/11)
      - RNAglib
    * - ``rna_go``
-     - Multi-label Gene Ontology (GO) function prediction at the RNA level.
+     - Multi-label Gene Ontology (GO) function prediction at the RNA level (BP / MF / CC aspects).
      - ``RNAGo``
+     - BP: 652; MF: 1,135; CC: 129
      - RNAglib / Rfam
    * - ``rna_if``
      - Prediction of nucleotide identity (sequence) at each residue.
      - ``InverseFolding``
+     - 3,367 (2,357/505/505)
      - RNAglib
    * - ``rna_if_bench``
      - Prediction of nucleotide identity at each residue using data and splits from ``gRNAde``.
      - ``gRNAde``
+     - 11,946 (11,183/528/235)
      - [Joshi_et_al_2025]_
    * - ``rna_vs``
      - Scoring of candidate small molecules in a virtual screening scenario based on ``RNAmigos 2.0``.
      - ``VirtualScreening``
+     - 403 (304/34/65)
      - [Carvajal-Patino_2023]_
    * - ``rna_site``
      - Prediction of whether a residue is part of a small-molecule binding site.
      - ``BindingSite``
+     - 152 (106/23/23)
      - RNAglib
    * - ``rna_site_bench``
      - Prediction of whether a residue is part of a small-molecule binding site using data and splits from ``RNASite``.
      - ``BenchmarkBindingSite``
+     - 76 (53/6/17)
      - [Su_et_al_2021]_
    * - ``rna_ligand``
      - Prediction of ligand class given a binding pocket (RNA structure subgraph).
      - ``LigandIdentification``
+     - 140 (97/26/17)
      - [Pellizzoni_et_al_2024]_
    * - ``rna_prot``
      - Prediction of whether a residue is part of a protein binding site.
      - ``ProteinBindingSite``
+     - 1,084 (758/163/163)
      - [Wang_et_al_2018]_
 
 
