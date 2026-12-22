@@ -1,5 +1,6 @@
 """Collection of functions operating on RNA graphs"""
 
+import copy
 import pickle
 import os
 import re
@@ -775,3 +776,28 @@ def get_sequences(graph: nx.Graph,
                 chunk_name = f"{pdbid}.{ch}.{start_id}.{end_id}"
             sequences[chunk_name] = sorted_seq_chunk, sorted_ids_chunk
     return sequences
+
+
+def remove_noncanonical_edges(graph: nx.Graph) -> nx.Graph:
+    """Return a copy of ``graph`` keeping only canonical (cWW) and backbone (B53/B35) edges.
+
+    :param graph: NetworkX graph (simple or multigraph) with ``LW`` edge labels.
+    :return: Deep copy of ``graph`` with all non-canonical edges removed.
+    """
+    canonical_types = {"B53", "B35", "CWW"}
+    g_new = copy.deepcopy(graph)
+    if g_new.is_multigraph():
+        remove_edges = [
+            (u, v, key)
+            for u, v, key, data in g_new.edges(keys=True, data=True)
+            if str(data.get("LW", "")).upper() not in canonical_types
+        ]
+    else:
+        remove_edges = [
+            (u, v)
+            for u, v, data in g_new.edges(data=True)
+            if str(data.get("LW", "")).upper() not in canonical_types
+        ]
+    g_new.remove_edges_from(remove_edges)
+    return g_new
+

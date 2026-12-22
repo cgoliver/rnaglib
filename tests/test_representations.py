@@ -107,6 +107,37 @@ class TestDataset(unittest.TestCase):
         self.assertGreater(vecs[0, 0].norm().item(), 0.9)
         self.assertGreater(vecs[2, 0].norm().item(), 0.9)
 
+    def test_remove_noncanonical_edges_and_multi_state_graph(self):
+        from rnaglib.algorithms import remove_noncanonical_edges
+        from rnaglib.transforms.represent.multi_state_graph import MultiStateGraphRepresentation
+
+        g = nx.DiGraph(name="1syn")
+        g.add_node("1syn.A.1", nt_code="A")
+        g.add_node("1syn.A.2", nt_code="U")
+        g.add_node("1syn.A.3", nt_code="G")
+        g.add_edge("1syn.A.1", "1syn.A.2", LW="B53")
+        g.add_edge("1syn.A.2", "1syn.A.1", LW="B35")
+        g.add_edge("1syn.A.1", "1syn.A.3", LW="cWW")
+        g.add_edge("1syn.A.2", "1syn.A.3", LW="tHS")
+
+        g_canon = remove_noncanonical_edges(g)
+        self.assertEqual(g.number_of_edges(), 4)  # original not mutated
+        self.assertEqual(g_canon.number_of_edges(), 3)
+        self.assertFalse(g_canon.has_edge("1syn.A.2", "1syn.A.3"))
+
+        mg = nx.MultiDiGraph(name="1syn_mg")
+        mg.add_edge("1syn.A.1", "1syn.A.2", LW="B53")
+        mg.add_edge("1syn.A.1", "1syn.A.2", LW="tWH")
+        mg_canon = remove_noncanonical_edges(mg)
+        self.assertEqual(mg_canon.number_of_edges(), 1)
+
+        rep = MultiStateGraphRepresentation(framework="pyg", canonical=True)
+        feat = FeaturesComputer(nt_features="nt_code")
+        fdict = feat({"rna": g})
+        out = rep([g, g], [fdict, fdict])
+        self.assertEqual(out.x.shape[0], 3)
+        self.assertEqual(out.x.shape[1], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

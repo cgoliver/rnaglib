@@ -2,7 +2,6 @@ import torch
 from torch_geometric.utils import to_undirected, coalesce
 import networkx as nx
 
-from rnaglib.algorithms.graph_algos import remove_noncanonicals
 from rnaglib.config.graph_keys import GRAPH_KEYS, TOOL
 from rnaglib.algorithms import fix_buggy_edges, remove_noncanonical_edges
 from rnaglib.config.feature_encoders import EDGE_FEATURE_MAP
@@ -133,8 +132,8 @@ class MultiStateGraphRepresentation(Representation):
             edge_index_list.append(edge_index)
         
         if from_multi_state:
-            x = torch.stack(x_list).permute(1,0,2)
-            y = torch.stack(y_list).permute(1,0)
+            x = torch.stack(x_list).permute(1, 0, 2) if x_list[0] is not None else None
+            y = torch.stack(y_list).permute(1, 0) if y_list[0] is not None else None
             edge_index = to_undirected(
                 coalesce(torch.concat(edge_index_list, dim=1))
             )
