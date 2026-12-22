@@ -66,5 +66,43 @@ class TestResidueOrder(unittest.TestCase):
         self.assertEqual(sorted(g.nodes(), key=residue_order_key(g)), ["1abc.A.1", "1abc.A.2", "1abc.A.3"])
 
 
+class TestGraphConstruction(unittest.TestCase):
+    def test_knn_threshold_and_distance_features(self):
+        # Node 0 has missing xyz_P (common for 5'-ends); remaining nodes lie at x = 0, 1, 3, 6
+        g = nx.DiGraph()
+        coords = [("1abc.A.1", None), ("1abc.A.2", [0.0, 0.0, 0.0]), ("1abc.A.3", [1.0, 0.0, 0.0]),
+                  ("1abc.A.4", [3.0, 0.0, 0.0]), ("1abc.A.5", [6.0, 0.0, 0.0])]
+        for idx, (n, xyz) in enumerate(coords, start=1):
+            g.add_node(n, chain_id="A", label_seq_id=idx, xyz_P=xyz, nt="A")
+        g.add_edge("1abc.A.1", "1abc.A.2", LW="B35")
+
+        # kNN: selects true closest neighbors (node 1 -> [2, 3]), no self-loops, ignores missing-coord node 0
+        d_knn = GraphRepresentation(framework="pyg", graph_construction="knn", top_k=2, distance_edge_features=True).to_pyg(g, {})
+        self.assertTrue((d_knn.edge_index[0] != d_knn.edge_index[1]).all())
+        self.assertEqual(d_knn.edge_index[1, d_knn.edge_index[0] == 1].tolist(), [2, 3])
+        self.assertNotIn(0, d_knn.edge_index.flatten().tolist())
+        self.assertTrue(torch.isfinite(d_knn.edge_feats).all())
+
+        # Small graph clamping (N < top_k + 1) and threshold / base_pair + distance_edge_features
+        d_small = GraphRepresentation(framework="pyg", graph_construction="knn", top_k=16).to_pyg(g, {})
+        self.assertEqual(d_small.edge_index.shape, (2, 12))
+        d_thr = GraphRepresentation(framework="pyg", graph_construction="threshold", threshold=1.5).to_pyg(g, {})
+        self.assertEqual(d_thr.edge_index.T.tolist(), [[1, 2], [2, 1]])
+        d_bp = GraphRepresentation(framework="pyg", distance_edge_features=True).to_pyg(g, {})
+        self.assertTrue(torch.isfinite(d_bp.edge_feats).all())
+
+    def test_purine_pyrimidine_reps_and_empty_edges(self):
+        g = nx.DiGraph()
+        g.add_node("1abc.A.1", chain_id="A", label_seq_id=1, nt="A", heavy_atoms={"N9": [0.0, 0.0, 0.0]})
+        g.add_node("1abc.A.2", chain_id="A", label_seq_id=2, nt="C", heavy_atoms={"N1": [1.0, 0.0, 0.0]})
+        d_knn = GraphRepresentation(
+            framework="pyg", graph_construction="knn", top_k=1,
+            purine_representative="N9", pyrimidine_representative="N1",
+        ).to_pyg(g, {})
+        self.assertEqual(d_knn.edge_index.T.tolist(), [[0, 1], [1, 0]])
+        d_bp = GraphRepresentation(framework="pyg").to_pyg(g, {})
+        self.assertEqual(d_bp.edge_index.shape, (2, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

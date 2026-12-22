@@ -1,8 +1,5 @@
 import torch
 import networkx as nx
-import copy
-from torch_geometric.utils import to_undirected
-from torch_geometric.nn.pool import knn_graph
 
 from rnaglib.config.graph_keys import GRAPH_KEYS, TOOL
 from rnaglib.algorithms import fix_buggy_edges, parse_residue_position
@@ -136,62 +133,82 @@ class GraphRepresentation(Representation):
 
             y = features_dict["rna_targets"].clone().detach()
 
-        if self.graph_construction in ["knn","threshold"] or self.distance_edge_features:
+        if self.graph_construction in ["knn", "threshold"] or self.distance_edge_features:
 
             if self.purine_representative != self.pyrimidine_representative:
 
-                all_heavy_atoms = nx.get_node_attributes(graph, f"heavy_atoms")
-                all_attrs_pyrimidine_rep = {n: atoms.get(self.pyrimidine_representative) if atoms is not None else None for n, atoms in all_heavy_atoms.items()}
-                all_attrs_purine_rep = {n: atoms.get(self.purine_representative) if atoms is not None else None for n, atoms in all_heavy_atoms.items()}
-                all_attrs_base_identity = nx.get_node_attributes(graph, 'nt')
-                pyrimidine_rep_coords_list = [all_attrs_pyrimidine_rep[n] if all_attrs_pyrimidine_rep[n] is not None else 3*[float('nan')] for n in node_map.keys()]
-                purine_rep_coords_list = [all_attrs_purine_rep[n] if all_attrs_purine_rep[n] is not None else 3*[float('nan')] for n in node_map.keys()]
-                purine_mask_list = [1 if all_attrs_base_identity[n] in ["A","G"] else 0 for n in node_map.keys()]
-                pyrimidine_rep_coords = torch.tensor(pyrimidine_rep_coords_list)
-                purine_rep_coords = torch.tensor(purine_rep_coords_list)
-                purine_mask = torch.tensor(purine_mask_list)
-                nucleotide_coords = purine_rep_coords*purine_mask.view(-1,1)+pyrimidine_rep_coords*(1-purine_mask).view(-1,1)
+                all_heavy_atoms = nx.get_node_attributes(graph, "heavy_atoms")
+                all_attrs_pyrimidine_rep = {
+                    n: atoms.get(self.pyrimidine_representative) if atoms is not None else None
+                    for n, atoms in all_heavy_atoms.items()
+                }
+                all_attrs_purine_rep = {
+                    n: atoms.get(self.purine_representative) if atoms is not None else None
+                    for n, atoms in all_heavy_atoms.items()
+                }
+                all_attrs_base_identity = nx.get_node_attributes(graph, "nt")
+                pyrimidine_rep_coords_list = [
+                    all_attrs_pyrimidine_rep[n] if all_attrs_pyrimidine_rep.get(n) is not None else 3 * [float("nan")]
+                    for n in node_map.keys()
+                ]
+                purine_rep_coords_list = [
+                    all_attrs_purine_rep[n] if all_attrs_purine_rep.get(n) is not None else 3 * [float("nan")]
+                    for n in node_map.keys()
+                ]
+                purine_mask_list = [all_attrs_base_identity.get(n) in ["A", "G"] for n in node_map.keys()]
+                pyrimidine_rep_coords = torch.tensor(pyrimidine_rep_coords_list, dtype=torch.float32).reshape(-1, 3)
+                purine_rep_coords = torch.tensor(purine_rep_coords_list, dtype=torch.float32).reshape(-1, 3)
+                purine_mask = torch.tensor(purine_mask_list, dtype=torch.bool).view(-1, 1)
+                nucleotide_coords = torch.where(purine_mask, purine_rep_coords, pyrimidine_rep_coords)
 
             else:
 
-                all_attrs = nx.get_node_attributes(graph, f'xyz_{self.representative}')
-                nucleotide_coords_list = [all_attrs[n] if all_attrs[n] is not None else float('nan') for n in node_map.keys()]
-                nucleotide_coords = torch.tensor(nucleotide_coords_list)
-                
+                all_attrs = nx.get_node_attributes(graph, f"xyz_{self.representative}")
+                nucleotide_coords_list = [
+                    all_attrs[n] if all_attrs.get(n) is not None else 3 * [float("nan")]
+                    for n in node_map.keys()
+                ]
+                nucleotide_coords = torch.tensor(nucleotide_coords_list, dtype=torch.float32).reshape(-1, 3)
+
             # Compute full distance matrix [N, N]
             dist_matrix = torch.cdist(nucleotide_coords, nucleotide_coords)
-            
 
         if self.graph_construction == "knn":
-            # Find k+1 smallest elements
-            graph_dist_matrix = copy.deepcopy(dist_matrix)
-            graph_dist_matrix.fill_diagonal_(float('inf'))
-            _, indices = graph_dist_matrix.topk(self.top_k + 1, largest=False)
-            # Remove the first column (self-loops)
-            neighbor_indices = indices[:, 1:]
-            neighbor_indices, _ = torch.sort(neighbor_indices, dim=1)
-            # Construct edge_index
-            source = torch.arange(nucleotide_coords.size(0), device=nucleotide_coords.device).repeat_interleave(self.top_k)
-            # targets: flatten the nearest neighbor indices
-            target = neighbor_indices.flatten()
-            edge_index= torch.stack([source, target], dim=0)
-            edge_attrs = torch.zeros(edge_index.shape[1],dtype=int)
+            num_nodes = nucleotide_coords.size(0)
+            k = min(self.top_k, max(0, num_nodes - 1))
+            if k <= 0:
+                edge_index = torch.empty((2, 0), dtype=torch.long, device=nucleotide_coords.device)
+            else:
+                graph_dist_matrix = dist_matrix.masked_fill(torch.isnan(dist_matrix), float("inf"))
+                graph_dist_matrix.fill_diagonal_(float("inf"))
+                topk_dists, neighbor_indices = graph_dist_matrix.topk(k, dim=1, largest=False)
+                valid_mask = torch.isfinite(topk_dists)
+                source = torch.arange(num_nodes, device=nucleotide_coords.device).unsqueeze(1).expand_as(neighbor_indices)
+                source = source[valid_mask]
+                target = neighbor_indices[valid_mask]
+                order = torch.argsort(source * num_nodes + target)
+                edge_index = torch.stack([source[order], target[order]], dim=0)
+            edge_attrs = torch.zeros(edge_index.shape[1], dtype=torch.long)
 
         elif self.graph_construction == "threshold":
-            graph_dist_matrix = copy.deepcopy(dist_matrix)
-            graph_dist_matrix.fill_diagonal_(float('inf'))
+            graph_dist_matrix = dist_matrix.clone()
+            graph_dist_matrix.fill_diagonal_(float("inf"))
             edges = torch.nonzero(graph_dist_matrix < self.threshold, as_tuple=False)
-            edge_index = edges.t()
-            edge_attrs = torch.zeros(edge_index.shape[1],dtype=int)
+            edge_index = edges.t().contiguous()
+            edge_attrs = torch.zeros(edge_index.shape[1], dtype=torch.long)
 
         else:
             edges = sorted(graph.edges(data=True), key=lambda e: (node_map[e[0]], node_map[e[1]]))
-            edge_index = torch.tensor([[node_map[u], node_map[v]] for u, v, _ in edges], dtype=torch.long).T
-            edge_attrs = torch.tensor([self.edge_map[data[self.etype_key]] for _, _, data in edges])
+            if edges:
+                edge_index = torch.tensor([[node_map[u], node_map[v]] for u, v, _ in edges], dtype=torch.long).T
+                edge_attrs = torch.tensor([self.edge_map[data[self.etype_key]] for _, _, data in edges], dtype=torch.long)
+            else:
+                edge_index = torch.empty((2, 0), dtype=torch.long)
+                edge_attrs = torch.empty((0,), dtype=torch.long)
 
         if self.distance_edge_features:
             edge_distances = dist_matrix[edge_index[0, :], edge_index[1, :]]
-            edge_distances.nan_to_num_(nan=0.0)
+            edge_distances = torch.nan_to_num(edge_distances, nan=0.0)
             edge_feats = rbf_expand(dists=edge_distances, num_bins=64, min_distance=2.0, max_distance=22.0)
             return Data(x=x, y=y, edge_attr=edge_attrs, edge_index=edge_index, edge_feats=edge_feats)
         
