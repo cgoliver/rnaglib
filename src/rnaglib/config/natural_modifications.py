@@ -34,6 +34,7 @@ NATURAL_RNA_MODIFICATIONS = frozenset({
     "G7M",    # 7-methylguanosine (m7G), alternate code
     "5MC",    # 5-methylcytidine (m5C)
     "B8T",    # N4-methylcytidine (m4C)
+    "JMH",    # 3-methylcytidine (m3C)
     "5MU",    # 5-methyluridine / ribothymidine (m5U)
     "UR3",    # 3-methyluridine (m3U)
     "A1IEA",  # 3-methyladenosine (m3A)
@@ -46,15 +47,20 @@ NATURAL_RNA_MODIFICATIONS = frozenset({
     "2MU",    # 5,2'-O-dimethyluridine (m5Um)
     # Pseudouridine and dihydrouridine
     "PSU",    # pseudouridine (Y)
+    "3TD",    # 3-methylpseudouridine (m3Y)
     "H2U",    # dihydrouridine (D)
     # Thiolation
     "4SU",    # 4-thiouridine (s4U)
     "SUR",    # 2-thiouridine (s2U)
+    "RSP",    # 2-thiocytidine (s2C)
+    "A1I9V",  # 5-methyl-2-thiouridine (m5s2U / s2T)
+    "U8U",    # 5-methylaminomethyl-2-thiouridine (mnm5s2U)
     "70U",    # 5-(methoxycarbonylmethyl)-2-thiouridine (mcm5s2U)
-    # Acyl / carboxy modifications
+    # Acyl / carboxy / aminocarboxypropyl modifications
     "4AC",    # N4-acetylcytidine (ac4C)
     "RSQ",    # 5-formylcytidine (f5C)
     "CM0",    # 5-carboxymethoxyuridine (cmo5U)
+    "3AU",    # 3-(3-amino-3-carboxypropyl)uridine (acp3U)
     # Hypermodified adenosines (tRNA)
     "6IA",    # N6-isopentenyladenosine (i6A)
     "MIA",    # 2-methylthio-N6-isopentenyladenosine (ms2i6A)
@@ -64,6 +70,7 @@ NATURAL_RNA_MODIFICATIONS = frozenset({
     # Queuosine / wyosine
     "QUO",    # queuosine (Q)
     "YYG",    # wybutosine (yW)
+    "YG",     # wybutosine (yW), alternate PDB code (e.g. yeast tRNA-Phe)
     # 2'-O-ribosylation
     "RIA",    # 2'-O-ribosyladenosine phosphate (Ar(p))
 })

@@ -80,8 +80,16 @@ class ChemicalModification(ResidueClassificationTask):
             residue_attribute_filter = DummyFilter()
         connected_components_partition = ConnectedComponentPartition()
 
-        # Run through database, applying our filters
-        dataset = RNADataset(dataset_path=self.graph_path, debug=self.debug, in_memory=self.in_memory, version=self.version)
+        # Run through full database ("all") before redundancy removal so BGSU NR
+        # does not hide natively modified structures behind unmodified in vitro
+        # transcripts of the same equivalence class.
+        dataset = RNADataset(
+            dataset_path=self.graph_path,
+            debug=self.debug,
+            in_memory=self.in_memory,
+            redundancy="all",
+            version=self.version,
+        )
         all_rnas = []
         for rna in tqdm(dataset):
             for rna_connected_component in connected_components_partition(rna):

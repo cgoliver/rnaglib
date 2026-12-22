@@ -12,7 +12,7 @@ To get a list of all available task IDs::
 
     >>> from rnaglib.tasks import TASKS
     >>> TASKS
-    ['rna_cm', 'rna_go', 'rna_if', 'rna_if_bench', 'rna_ligand', 'rna_prot', 'rna_site', 'rna_site_bench']
+    ['rna_cm', 'rna_go', 'rna_if', 'rna_if_bench', 'rna_ligand', 'rna_prot', 'rna_site', 'rna_site_bench', 'rna_vs']
 
 
 .. list-table::
@@ -27,7 +27,7 @@ To get a list of all available task IDs::
    * - ``rna_cm``
      - Prediction of natural chemical modifications at the residue level.
      - ``ChemicalModification``
-     - 72 (50/11/11)
+     - 132 (92/20/20)
      - RNAglib
    * - ``rna_go``
      - Multi-label Gene Ontology (GO) function prediction at the RNA level (BP / MF / CC aspects).
@@ -45,10 +45,10 @@ To get a list of all available task IDs::
      - 11,946 (11,183/528/235)
      - [Joshi_et_al_2025]_
    * - ``rna_vs``
-     - Scoring of candidate small molecules in a virtual screening scenario based on ``RNAmigos 2.0``.
+     - Multi-regime RNA virtual screening with PDB selectivity, property-matched decoys, Rognan pocket-swap controls, and zero-shot ROBIN HTS evaluation.
      - ``VirtualScreening``
-     - 403 (304/34/65)
-     - [Carvajal-Patino_2023]_
+     - 352 (239/54/59)
+     - RNAglib / ROBIN
    * - ``rna_site``
      - Prediction of whether a residue is part of a small-molecule binding site.
      - ``BindingSite``

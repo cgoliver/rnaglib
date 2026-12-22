@@ -197,3 +197,29 @@ class TaskTest(unittest.TestCase):
             base_metrics = ClassificationTask.compute_one_metric(ta, flat_preds, flat_probs, flat_labels)
             self.assertIn("auc", base_metrics)
             self.assertTrue(0.0 <= base_metrics["auc"] <= 1.0)
+
+    def test_natural_modifications_curation(self):
+        import networkx as nx
+        from rnaglib.config import NATURAL_RNA_MODIFICATIONS, is_biological_modification
+        from rnaglib.transforms import BiologicalModificationAnnotator
+
+        # Curated natural MODOMICS codes (including wybutosine alias YG, m3Y 3TD, s2C RSP, m3C JMH, etc.)
+        for code in ("PSU", "H2U", "5MC", "YYG", "YG", "3TD", "RSP", "JMH", "U8U", "A1I9V", "3AU"):
+            self.assertIn(code, NATURAL_RNA_MODIFICATIONS)
+            self.assertTrue(is_biological_modification(code), msg=f"Expected {code} to be positive")
+
+        # Canonical, synthetic/artefact, terminal, DNA, and conservatively excluded codes
+        for code in ("A", "C", "G", "U", "GTP", "CCC", "5BU", "LCC", "UFT", "UNK", "DG", "I", "B8H"):
+            self.assertFalse(is_biological_modification(code), msg=f"Expected {code} to be negative")
+
+        g = nx.DiGraph()
+        g.add_node("1evv.A.1", nt_full="G")
+        g.add_node("1evv.A.37", nt_full="YG")
+        g.add_node("1evv.A.55", nt_full="PSU")
+        g.add_node("1evv.A.76", nt_full="5BU")
+        annot = BiologicalModificationAnnotator()
+        annot({"rna": g})
+        self.assertFalse(g.nodes["1evv.A.1"]["is_biological_modification"])
+        self.assertTrue(g.nodes["1evv.A.37"]["is_biological_modification"])
+        self.assertTrue(g.nodes["1evv.A.55"]["is_biological_modification"])
+        self.assertFalse(g.nodes["1evv.A.76"]["is_biological_modification"])
