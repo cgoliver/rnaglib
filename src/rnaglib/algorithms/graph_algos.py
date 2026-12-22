@@ -691,6 +691,14 @@ def fix_buggy_edges(graph, label="LW", strategy="remove", edge_map=GRAPH_KEYS["e
     return graph
 
 
+def parse_residue_position(pos_str) -> Tuple[int, str]:
+    """Parse a PDB residue position string (e.g. ``'17A'``, ``'-1'``) into ``(number, insertion_code)``."""
+    match = re.fullmatch(r"(-?\d+)(.*)", str(pos_str))
+    if match:
+        return int(match.group(1)), match.group(2)
+    return (0, str(pos_str))
+
+
 def get_sequences(graph: nx.Graph,
                   gap_tolerance=2,
                   longest_only=True,
@@ -719,18 +727,12 @@ def get_sequences(graph: nx.Graph,
         lsi = d.get("label_seq_id")
         seqs[ch].append((nuc, pos, lsi))
 
-    def _parse_pos(pos_str):
-        match = re.fullmatch(r"(-?\d+)(.*)", str(pos_str))
-        if match:
-            return int(match.group(1)), match.group(2)
-        return (0, str(pos_str))
-
     for ch, seq in seqs.items():
-        use_lsi = all(x[2] is not None for x in seq)
+        use_lsi = all(isinstance(x[2], int) for x in seq)
         if use_lsi:
             sorted_seq = sorted(seq, key=lambda x: x[2])
         else:
-            sorted_seq = sorted(seq, key=lambda x: _parse_pos(x[1]))
+            sorted_seq = sorted(seq, key=lambda x: parse_residue_position(x[1]))
         sorted_ids = [f"{pdbid}.{ch}.{pos}" for _, pos, _ in sorted_seq]
         sorted_lsi = [lsi for _, _, lsi in sorted_seq]
 
@@ -742,8 +744,8 @@ def get_sequences(graph: nx.Graph,
                 threep = sorted_lsi[i + 1]
                 gap = threep - fivep - 1
             else:
-                fivep_num, fivep_ic = _parse_pos(sorted_ids[i].split(".")[2])
-                threep_num, threep_ic = _parse_pos(sorted_ids[i + 1].split(".")[2])
+                fivep_num, fivep_ic = parse_residue_position(sorted_ids[i].split(".")[2])
+                threep_num, threep_ic = parse_residue_position(sorted_ids[i + 1].split(".")[2])
                 if threep_num == fivep_num and threep_ic != fivep_ic:
                     gap = 0
                 else:
@@ -751,7 +753,7 @@ def get_sequences(graph: nx.Graph,
             if gap != 0:
                 if verbose:
                     print(f"WARNING: chain discontinuous.")
-                if gap >= gap_tolerance:
+                if gap >= gap_tolerance or gap < 0:
                     consecutives.append((previous, i + 1))
                     previous = i + 1
         consecutives.append((previous, len(sorted_ids)))

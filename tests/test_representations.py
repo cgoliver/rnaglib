@@ -90,6 +90,23 @@ class TestDataset(unittest.TestCase):
         self.assertEqual(d_syn_knn.edge_index.shape[0], 2)
         self.assertEqual(d_syn_bp.edge_index.shape, (2, 0))
 
+        # Verify forward/backward unit vectors are zeroed across sequence discontinuities
+        disc = nx.DiGraph(name="disc")
+        disc.add_node("1dsc.A.1", nt_code="A", chain_id="A", label_seq_id=1, xyz_P=[0.0, 0.0, 0.0])
+        disc.add_node("1dsc.A.2", nt_code="C", chain_id="A", label_seq_id=2, xyz_P=[1.0, 0.0, 0.0])
+        disc.add_node("1dsc.A.5", nt_code="G", chain_id="A", label_seq_id=5, xyz_P=[0.0, 2.0, 0.0])
+        disc.add_node("1dsc.A.6", nt_code="U", chain_id="A", label_seq_id=6, xyz_P=[0.0, 3.0, 0.0])
+        d_disc = knn_rep(disc, {})
+        # h_V[1] has shape (4, 2, 3): [:, 0, :] is forward vec, [:, 1, :] is backward vec
+        vecs = d_disc.h_V[1]
+        self.assertEqual(vecs.shape, (4, 2, 3))
+        self.assertTrue(torch.allclose(vecs[0, 1], torch.zeros(3)))  # start of chunk 1: no backward
+        self.assertTrue(torch.allclose(vecs[1, 0], torch.zeros(3)))  # end of chunk 1: no forward
+        self.assertTrue(torch.allclose(vecs[2, 1], torch.zeros(3)))  # start of chunk 2: no backward
+        self.assertTrue(torch.allclose(vecs[3, 0], torch.zeros(3)))  # end of chunk 2: no forward
+        self.assertGreater(vecs[0, 0].norm().item(), 0.9)
+        self.assertGreater(vecs[2, 0].norm().item(), 0.9)
+
 
 if __name__ == "__main__":
     unittest.main()

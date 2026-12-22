@@ -1,5 +1,3 @@
-import re
-
 import torch
 import networkx as nx
 import copy
@@ -7,7 +5,7 @@ from torch_geometric.utils import to_undirected
 from torch_geometric.nn.pool import knn_graph
 
 from rnaglib.config.graph_keys import GRAPH_KEYS, TOOL
-from rnaglib.algorithms import fix_buggy_edges
+from rnaglib.algorithms import fix_buggy_edges, parse_residue_position
 from rnaglib.utils import rbf_expand
 
 from .representation import Representation
@@ -23,8 +21,8 @@ def residue_order_key(graph):
         return lambda n: (graph.nodes[n]["chain_id"], graph.nodes[n]["label_seq_id"])
 
     def author_key(n):
-        number, icode = re.fullmatch(r"(-?\d+)(.*)", n.split(".")[-1]).groups()
-        return graph.nodes[n]["chain_id"], int(number), icode
+        number, icode = parse_residue_position(n.split(".")[-1])
+        return graph.nodes[n]["chain_id"], number, icode
 
     return author_key
 

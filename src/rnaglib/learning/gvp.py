@@ -147,12 +147,8 @@ class GVPModel(torch.nn.Module):
 
         # Set class weights for binary classification based on actual distribution
         if self.num_classes == 2:
-            if "0" in task.metadata["class_distribution"]:
-                neg_count = float(task.metadata["class_distribution"]["0"])
-                pos_count = float(task.metadata["class_distribution"]["1"])
-            else:
-                neg_count = float(task.metadata["class_distribution"][0])
-                pos_count = float(task.metadata["class_distribution"][1])
+            neg_count = float(task.metadata["class_distribution"][0])
+            pos_count = float(task.metadata["class_distribution"][1])
             pos_weight = torch.tensor(np.sqrt(neg_count / pos_count)).to(self.device)
             self.criterion = torch.nn.BCEWithLogitsLoss(pos_weight=pos_weight)
             

@@ -1,6 +1,5 @@
 import os
 import pickle
-import re
 
 import torch
 import networkx as nx
@@ -107,24 +106,8 @@ class GVPGraphRepresentation(Representation):
         edge_index_list = []
         node_map_list = []
 
-        def _res_pos(g, resname):
-            lsi = g.nodes[resname].get("label_seq_id")
-            if isinstance(lsi, int):
-                return ("lsi", lsi, "")
-            match = re.fullmatch(r"(-?\d+)(.*)", resname.split(".")[2])
-            if match:
-                return ("auth", int(match.group(1)), match.group(2))
-            return ("raw", 0, resname.split(".")[2])
-
-        def _is_consecutive(prev_pos, cur_pos):
-            if prev_pos[0] == "lsi" and cur_pos[0] == "lsi":
-                return cur_pos[1] == prev_pos[1] + 1
-            if prev_pos[0] == "auth" and cur_pos[0] == "auth":
-                return (cur_pos[1] == prev_pos[1] + 1) or (cur_pos[1] == prev_pos[1] and cur_pos[2] != prev_pos[2])
-            return False
-
         for graph, features_dict in zip(graph_list, features_dict_list):
-            # Get ordered RNA sequences
+            # Get ordered, contiguous RNA sequence chunks (gap_tolerance=1 splits at any break)
             chain_seqs = get_sequences(graph, gap_tolerance=1, longest_only=False, min_size_return=1, verbose=False)
             if not chain_seqs:
                 chain_seqs = get_sequences(graph, gap_tolerance=1, longest_only=False, min_size_return=0, verbose=False)
@@ -137,17 +120,7 @@ class GVPGraphRepresentation(Representation):
 
             for chain in chain_seqs:
                 no_backward.append(global_index)
-                resname = chain_seqs[chain][1][0]
-                prev_pos = _res_pos(graph, resname)
-                # Sort nodes
-                node_map[resname] = global_index
-                global_index += 1
-                for resname in chain_seqs[chain][1][1:]:
-                    cur_pos = _res_pos(graph, resname)
-                    if not _is_consecutive(prev_pos, cur_pos):
-                        no_forward.append(global_index - 1)
-                        no_backward.append(global_index)
-                    prev_pos = cur_pos
+                for resname in chain_seqs[chain][1]:
                     node_map[resname] = global_index
                     global_index += 1
                 no_forward.append(global_index - 1)

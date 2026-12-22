@@ -94,14 +94,14 @@ class TaskTest(unittest.TestCase):
             model.train_model(ta, epochs=1)
             metrics = model.evaluate(ta, split="val")
             self.assertIn("loss", metrics)
-            # Also verify compute_loss(weighted=True) with both int and str keys
+            # Also verify compute_loss(weighted=True) and that reloading from metadata.json preserves int keys
             out = torch.zeros(4)
             target = torch.tensor([0.0, 1.0, 0.0, 1.0])
-            loss_int = model.compute_loss(out, target, weighted=True, metadata=ta.metadata)
-            str_meta = dict(ta.metadata)
-            str_meta["class_distribution"] = {str(k): v for k, v in ta.metadata["class_distribution"].items()}
-            loss_str = model.compute_loss(out, target, weighted=True, metadata=str_meta)
-            self.assertAlmostEqual(loss_int.item(), loss_str.item(), places=5)
+            loss_fresh = model.compute_loss(out, target, weighted=True, metadata=ta.metadata)
+            reloaded = ChemicalModification(root=tmp, recompute=False, **self.default_dataset_params)
+            self.assertTrue(all(isinstance(k, int) for k in reloaded.metadata["class_distribution"]))
+            loss_reloaded = model.compute_loss(out, target, weighted=True, metadata=reloaded.metadata)
+            self.assertAlmostEqual(loss_fresh.item(), loss_reloaded.item(), places=5)
 
     def test_import_rnaglib_does_not_import_forgi(self):
         res = subprocess.run(

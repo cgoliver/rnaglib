@@ -301,6 +301,11 @@ class Task:
 
         with Path.open(Path(self.root) / "metadata.json") as meta:
             self.metadata = json.load(meta)
+        if isinstance(self.metadata.get("class_distribution"), dict):
+            self.metadata["class_distribution"] = {
+                int(k) if isinstance(k, str) and k.lstrip("-").isdigit() else k: v
+                for k, v in self.metadata["class_distribution"].items()
+            }
         if (
                 os.path.exists(os.path.join(self.root, "train_idx.txt"))
                 and os.path.exists(os.path.join(self.root, "val_idx.txt"))
