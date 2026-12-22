@@ -18,7 +18,7 @@ from rnaglib.transforms.featurize import FeaturesComputer
 from rnaglib.transforms.represent import Representation
 from rnaglib.transforms.transform import AnnotationTransform, Transform
 from rnaglib.utils import download_graphs, dump_json, dump_graph, load_graph
-from rnaglib.utils.graph_io import get_all_existing, get_name_extension
+from rnaglib.utils.graph_io import get_all_existing, get_name_extension, multigraph_to_simple
 
 
 class RNADataset(Dataset):
@@ -170,7 +170,11 @@ class RNADataset(Dataset):
                 "Conflicting arguments: if an RNADataset is instantiated with a list of graphs, "
                 "it must use 'in_memory=True'"
             )
-            self.rnas = rnas
+            self.rnas = (
+                [multigraph_to_simple(g) if g.is_multigraph() else g for g in rnas]
+                if not self.multigraph
+                else rnas
+            )
             self.structures_path = None
 
             # Here we assume that rna lists contain a relevant rna.name field, which is the case for defaults
@@ -261,8 +265,11 @@ class RNADataset(Dataset):
 
     def to_memory(self):
         """Make in_memory=True from a dataset not in memory."""
-        if not hasattr(self, "rnas"):
-            self.rnas = [load_graph(Path(self.dataset_path) / f"{g_name}{self.extension}") for g_name in self.all_rnas]
+        if not getattr(self, "in_memory", False) or getattr(self, "rnas", None) is None:
+            self.rnas = [
+                load_graph(Path(self.dataset_path) / f"{g_name}{self.extension}", multigraph=self.multigraph)
+                for g_name in self.all_rnas
+            ]
             for rna, name in zip(self.rnas, self.all_rnas, strict=False):
                 rna.name = name
             self.in_memory = True
@@ -443,7 +450,10 @@ class RNADataset(Dataset):
             return
         for rna_name, i in self.all_rnas.items():
             if not self.in_memory:
-                rna_graph = load_graph(Path(self.dataset_path) / f"{rna_name}{self.extension}")
+                rna_graph = load_graph(
+                    Path(self.dataset_path) / f"{rna_name}{self.extension}",
+                    multigraph=self.multigraph,
+                )
             else:
                 rna_graph = self.rnas[i]
             dump_graph(Path(dump_path) / f"{rna_name}{self.extension}", rna_graph)

@@ -146,5 +146,45 @@ class TestDataset(unittest.TestCase):
             self.assertEqual(len(loaded_dataset), 2)
             self.assertEqual(loaded_dataset.extension, ".json")
 
+    def test_in_memory_multigraph_and_to_memory(self):
+        import tempfile
+
+        mg = nx.MultiDiGraph(name="test_mg", pdbid="1abc")
+        mg.add_node("1abc.A.1", nt_code="A")
+        mg.add_node("1abc.A.2", nt_code="U")
+        mg.add_node("1abc.A.3", nt_code="G")  # isolated node must be preserved
+        mg.add_edge("1abc.A.1", "1abc.A.2", LW="B53")
+        mg.add_edge("1abc.A.1", "1abc.A.2", LW="cWW")
+
+        ds_simple = RNADataset(rnas=[mg], multigraph=False)
+        g_simple = ds_simple[0]["rna"]
+        self.assertIsInstance(g_simple, nx.DiGraph)
+        self.assertFalse(g_simple.is_multigraph())
+        self.assertEqual(g_simple.number_of_edges(), 1)
+        self.assertEqual(g_simple.number_of_nodes(), 3)
+        self.assertEqual(g_simple.name, "test_mg")
+
+        ds_multi = RNADataset(rnas=[mg], multigraph=True)
+        self.assertTrue(ds_multi[0]["rna"].is_multigraph())
+        self.assertEqual(ds_multi[0]["rna"].number_of_edges(), 2)
+
+        with tempfile.TemporaryDirectory() as td:
+            ds_multi.save(td)
+
+            # to_memory() must actually load a disk-backed dataset and respect multigraph flag
+            ds_disk_multi = RNADataset(dataset_path=td, in_memory=False, multigraph=True)
+            self.assertFalse(ds_disk_multi.in_memory)
+            ds_disk_multi.to_memory()
+            self.assertTrue(ds_disk_multi.in_memory)
+            self.assertIsNotNone(ds_disk_multi.rnas)
+            self.assertTrue(ds_disk_multi[0]["rna"].is_multigraph())
+            self.assertEqual(ds_disk_multi[0]["rna"].number_of_edges(), 2)
+
+            ds_disk_simple = RNADataset(dataset_path=td, in_memory=False, multigraph=False)
+            ds_disk_simple.to_memory()
+            self.assertTrue(ds_disk_simple.in_memory)
+            self.assertFalse(ds_disk_simple[0]["rna"].is_multigraph())
+            self.assertEqual(ds_disk_simple[0]["rna"].number_of_edges(), 1)
+
 if __name__ == "__main__":
     unittest.main()
