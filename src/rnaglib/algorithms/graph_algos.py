@@ -778,25 +778,28 @@ def get_sequences(graph: nx.Graph,
     return sequences
 
 
+_CANONICAL_EDGE_TYPES = frozenset(("B53", "B35", "CWW"))
+
+
 def remove_noncanonical_edges(graph: nx.Graph) -> nx.Graph:
     """Return a copy of ``graph`` keeping only canonical (cWW) and backbone (B53/B35) edges.
 
     :param graph: NetworkX graph (simple or multigraph) with ``LW`` edge labels.
-    :return: Deep copy of ``graph`` with all non-canonical edges removed.
+    :return: Copy of ``graph`` with all non-canonical edges removed.
     """
-    canonical_types = {"B53", "B35", "CWW"}
-    g_new = copy.deepcopy(graph)
-    if g_new.is_multigraph():
-        remove_edges = [
-            (u, v, key)
-            for u, v, key, data in g_new.edges(keys=True, data=True)
-            if str(data.get("LW", "")).upper() not in canonical_types
-        ]
+    g_new = graph.__class__()
+    g_new.graph = graph.graph.copy()
+    g_new.add_nodes_from((n, dict(data)) for n, data in graph.nodes(data=True))
+    if graph.is_multigraph():
+        g_new.add_edges_from(
+            (u, v, key, dict(data))
+            for u, v, key, data in graph.edges(keys=True, data=True)
+            if str(data.get("LW", "")).upper() in _CANONICAL_EDGE_TYPES
+        )
     else:
-        remove_edges = [
-            (u, v)
-            for u, v, data in g_new.edges(data=True)
-            if str(data.get("LW", "")).upper() not in canonical_types
-        ]
-    g_new.remove_edges_from(remove_edges)
+        g_new.add_edges_from(
+            (u, v, dict(data))
+            for u, v, data in graph.edges(data=True)
+            if str(data.get("LW", "")).upper() in _CANONICAL_EDGE_TYPES
+        )
     return g_new

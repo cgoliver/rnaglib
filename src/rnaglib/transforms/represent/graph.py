@@ -133,6 +133,7 @@ class GraphRepresentation(Representation):
 
             y = features_dict["rna_targets"].clone().detach()
 
+        dist_matrix = None
         if self.graph_construction in ["knn", "threshold"] or self.distance_edge_features:
 
             if self.purine_representative != self.pyrimidine_representative:
@@ -170,15 +171,40 @@ class GraphRepresentation(Representation):
                 ]
                 nucleotide_coords = torch.tensor(nucleotide_coords_list, dtype=torch.float32).reshape(-1, 3)
 
-            # Compute full distance matrix [N, N]
-            dist_matrix = torch.cdist(nucleotide_coords, nucleotide_coords)
-
         if self.graph_construction == "knn":
             num_nodes = nucleotide_coords.size(0)
             k = min(self.top_k, max(0, num_nodes - 1))
             if k <= 0:
                 edge_index = torch.empty((2, 0), dtype=torch.long, device=nucleotide_coords.device)
+            elif num_nodes > 512 and nucleotide_coords.device.type == "cpu":
+                import numpy as np
+                from scipy.spatial import cKDTree
+
+                coords_np = nucleotide_coords.detach().numpy()
+                valid_idx = np.flatnonzero(np.isfinite(coords_np).all(axis=1))
+                n_valid = len(valid_idx)
+                k_eff = min(k, max(0, n_valid - 1))
+                if k_eff <= 0:
+                    edge_index = torch.empty((2, 0), dtype=torch.long)
+                else:
+                    tree = cKDTree(coords_np[valid_idx])
+                    _, nn_local = tree.query(coords_np[valid_idx], k=k_eff + 1)
+                    if nn_local.ndim == 1:
+                        nn_local = nn_local[:, None]
+                    # Exclude self (first neighbor is self when points are distinct; handle ties safely)
+                    src_rep = np.repeat(valid_idx, k_eff)
+                    # Filter out self from the k_eff+1 results per row
+                    self_pos = np.arange(n_valid)[:, None]
+                    not_self = nn_local != self_pos
+                    # Keep first k_eff non-self entries per row
+                    keep = np.cumsum(not_self, axis=1) <= k_eff
+                    mask = not_self & keep
+                    tgt_local = nn_local[mask]
+                    tgt_global = valid_idx[tgt_local]
+                    order = np.argsort(src_rep.astype(np.int64) * num_nodes + tgt_global.astype(np.int64))
+                    edge_index = torch.from_numpy(np.vstack([src_rep[order], tgt_global[order]])).long()
             else:
+                dist_matrix = torch.cdist(nucleotide_coords, nucleotide_coords)
                 graph_dist_matrix = dist_matrix.masked_fill(torch.isnan(dist_matrix), float("inf"))
                 graph_dist_matrix.fill_diagonal_(float("inf"))
                 topk_dists, neighbor_indices = graph_dist_matrix.topk(k, dim=1, largest=False)
@@ -191,10 +217,42 @@ class GraphRepresentation(Representation):
             edge_attrs = torch.zeros(edge_index.shape[1], dtype=torch.long)
 
         elif self.graph_construction == "threshold":
-            graph_dist_matrix = dist_matrix.clone()
-            graph_dist_matrix.fill_diagonal_(float("inf"))
-            edges = torch.nonzero(graph_dist_matrix < self.threshold, as_tuple=False)
-            edge_index = edges.t().contiguous()
+            num_nodes = nucleotide_coords.size(0)
+            if self.threshold <= 0:
+                edge_index = torch.empty((2, 0), dtype=torch.long, device=nucleotide_coords.device)
+            elif num_nodes > 512 and nucleotide_coords.device.type == "cpu":
+                import numpy as np
+                from scipy.spatial import cKDTree
+
+                coords_np = nucleotide_coords.detach().numpy()
+                valid_idx = np.flatnonzero(np.isfinite(coords_np).all(axis=1))
+                if len(valid_idx) < 2:
+                    edge_index = torch.empty((2, 0), dtype=torch.long)
+                else:
+                    tree = cKDTree(coords_np[valid_idx])
+                    pairs = tree.query_pairs(r=float(self.threshold), output_type="ndarray")
+                    if len(pairs) == 0:
+                        edge_index = torch.empty((2, 0), dtype=torch.long)
+                    else:
+                        u = valid_idx[pairs[:, 0]]
+                        v = valid_idx[pairs[:, 1]]
+                        # query_pairs uses <= threshold; keep strict < threshold to match original
+                        d = np.linalg.norm(coords_np[u] - coords_np[v], axis=1)
+                        strict = d < self.threshold
+                        u, v = u[strict], v[strict]
+                        if len(u) == 0:
+                            edge_index = torch.empty((2, 0), dtype=torch.long)
+                        else:
+                            src = np.concatenate([u, v])
+                            tgt = np.concatenate([v, u])
+                            order = np.argsort(src.astype(np.int64) * num_nodes + tgt.astype(np.int64))
+                            edge_index = torch.from_numpy(np.vstack([src[order], tgt[order]])).long()
+            else:
+                dist_matrix = torch.cdist(nucleotide_coords, nucleotide_coords)
+                graph_dist_matrix = dist_matrix.clone()
+                graph_dist_matrix.fill_diagonal_(float("inf"))
+                edges = torch.nonzero(graph_dist_matrix < self.threshold, as_tuple=False)
+                edge_index = edges.t().contiguous()
             edge_attrs = torch.zeros(edge_index.shape[1], dtype=torch.long)
 
         else:
@@ -207,7 +265,15 @@ class GraphRepresentation(Representation):
                 edge_attrs = torch.empty((0,), dtype=torch.long)
 
         if self.distance_edge_features:
-            edge_distances = dist_matrix[edge_index[0, :], edge_index[1, :]]
+            if dist_matrix is not None:
+                edge_distances = dist_matrix[edge_index[0, :], edge_index[1, :]]
+            elif edge_index.numel() > 0:
+                # O(E) distance calculation instead of O(N^2) dense torch.cdist
+                edge_distances = torch.linalg.norm(
+                    nucleotide_coords[edge_index[0]] - nucleotide_coords[edge_index[1]], dim=-1
+                )
+            else:
+                edge_distances = torch.empty((0,), dtype=torch.float32, device=nucleotide_coords.device)
             edge_distances = torch.nan_to_num(edge_distances, nan=0.0)
             edge_feats = rbf_expand(dists=edge_distances, num_bins=64, min_distance=2.0, max_distance=22.0)
             return Data(x=x, y=y, edge_attr=edge_attrs, edge_index=edge_index, edge_feats=edge_feats)
