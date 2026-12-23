@@ -267,12 +267,7 @@ class Task:
             print(">>> Done")
         return self.train_dataset, self.val_dataset, self.test_dataset
 
-    def set_loaders(self, recompute=True, **dataloader_kwargs):
-        """Sets the dataloader properties.
-        Call this each time you modify ``self.dataset``.
-        """
-        self.set_datasets(recompute=recompute)
-
+    def _validate_cached_loaders(self, dataloader_kwargs: dict):
         cached_datasets = [
             ds for ds in (self.train_dataset, self.val_dataset, self.test_dataset)
             if getattr(ds, "cache_representations", False)
@@ -289,8 +284,15 @@ class Task:
                     "including raw nx.Graph objects) and multiplies cache RAM by num_workers. "
                     "Prefer num_workers=0 when caching representations.",
                     UserWarning,
-                    stacklevel=2,
+                    stacklevel=3,
                 )
+
+    def set_loaders(self, recompute=True, **dataloader_kwargs):
+        """Sets the dataloader properties.
+        Call this each time you modify ``self.dataset``.
+        """
+        self.set_datasets(recompute=recompute)
+        self._validate_cached_loaders(dataloader_kwargs)
 
         # If no collater is provided we need one
         if "collate_fn" not in dataloader_kwargs:

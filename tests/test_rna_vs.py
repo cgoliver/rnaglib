@@ -701,6 +701,39 @@ class TestVirtualScreeningEndToEnd(unittest.TestCase):
             self.assertAlmostEqual(res["auroc"], 1.0, places=6)
             self.assertGreater(res["delta_auroc"], 0.5)
 
+    def test_stochastic_train_ligand_representation_blocks_dataset_caching(self):
+        from rnaglib.dataset import RNADataset
+        from rnaglib.tasks.RNA_VS.ligands import LigandEncoder, TrainLigandRepresentation
+
+        g = _make_synthetic_entry("9aa1", "A", "GGGGAAACCCCGGGGAA", "PAR", 101, [2, 3, 4], fold_seed=1)
+        g.name = "9aa1_PAR_0"
+        records = {
+            "9aa1_PAR_0": {
+                "actives": ["CCO", "CCCO"],
+                "pdb_decoys": ["CCCCO", "CCCCCO"],
+                "matched_decoys": [],
+            }
+        }
+        enc = LigandEncoder(encoding="morgan", radius=2, n_bits=64)
+        stochastic_rep = TrainLigandRepresentation(records, enc, deterministic=False)
+        deterministic_rep = TrainLigandRepresentation(records, enc, deterministic=True, seed=0)
+
+        self.assertTrue(stochastic_rep.is_stochastic)
+        self.assertFalse(deterministic_rep.is_stochastic)
+
+        with self.assertRaises(ValueError):
+            RNADataset(rnas=[g], representations=[stochastic_rep], cache_representations=True)
+
+        ds = RNADataset(rnas=[g], cache_representations=True)
+        with self.assertRaises(ValueError):
+            ds.add_representation(stochastic_rep)
+        self.assertEqual(ds.representations, [])
+
+        ds.add_representation(deterministic_rep)
+        item1 = ds[0]
+        item2 = ds[0]
+        self.assertEqual(item1["ligand"]["smiles"], item2["ligand"]["smiles"])
+
     def test_debug_db_v310_build_if_cached(self):
         debug_graphs = Path.home() / ".rnaglib/datasets/rnaglib-debug-3.1.0/graphs"
         if not debug_graphs.is_dir():

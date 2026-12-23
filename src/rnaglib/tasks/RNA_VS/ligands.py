@@ -424,6 +424,7 @@ class TrainLigandRepresentation(Representation):
         self.ligand_encoder = ligand_encoder
         self.negative_mode = negative_mode
         self.deterministic = deterministic
+        self.is_stochastic = not deterministic
         self.seed = seed
 
     def _negatives_for(self, rec: dict, rng=None) -> list[str]:

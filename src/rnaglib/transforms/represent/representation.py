@@ -4,6 +4,8 @@ class Representation:
     and returns a representation of it (e.g. graph, voxel, point cloud)
     """
 
+    is_stochastic: bool = False
+
     def __init__(self):
         pass
 

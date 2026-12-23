@@ -143,6 +143,15 @@ class RNADataset(Dataset):
         self.multigraph = multigraph
         self.version = version
 
+        # Set up the list of representations before validating cacheability so both
+        # stochastic transforms and stochastic representations fail fast.
+        if representations is None:
+            self.representations = []
+        elif not isinstance(representations, list):
+            self.representations = [representations]
+        else:
+            self.representations = representations
+
         # Opt-in in-memory memoization of __getitem__ outputs, keyed by index.
         # Lazily allocated on first access when enabled; None otherwise.
         self.cache_representations = cache_representations
@@ -226,20 +235,14 @@ class RNADataset(Dataset):
         # Now that we have the raw data setup, let us set up the features we want to be using:
         self.features_computer = FeaturesComputer() if features_computer is None else features_computer
 
-        # Finally, let us set up the list of representations that we will be using
-        if representations is None:
-            self.representations = []
-        elif not isinstance(representations, list):
-            self.representations = [representations]
-        else:
-            self.representations = representations
-
-    def _validate_cacheable_transforms(self):
-        stochastic = [t for t in self.transforms if getattr(t, "is_stochastic", False)]
+    def _validate_cacheable_transforms(self, representations=None):
+        reps = self.representations if representations is None else representations
+        candidates = (*self.transforms, *reps)
+        stochastic = [obj for obj in candidates if getattr(obj, "is_stochastic", False)]
         if stochastic:
-            names = ", ".join(type(t).__name__ for t in stochastic)
+            names = ", ".join(type(obj).__name__ for obj in stochastic)
             raise ValueError(
-                f"Cannot enable cache_representations=True with stochastic transforms ({names}); "
+                f"Cannot enable cache_representations=True with stochastic transforms/representations ({names}); "
                 "cached items would freeze epoch-0 random outputs."
             )
 
@@ -428,16 +431,18 @@ class RNADataset(Dataset):
 
         """
         representations = [representations] if not isinstance(representations, list) else representations
-        to_print = [repre.name for repre in representations] if len(representations) > 1 else representations[0].name
-        print(f">>> Adding {to_print} to dataset representations.")
-
         # Remove old representations with the same name
         new_representations = set([repre.name for repre in representations])
         to_remove = {repr.name for repr in self.representations if repr.name in new_representations}
+        next_representations = [repr for repr in self.representations if repr.name not in to_remove] + representations
+        if self.cache_representations:
+            self._validate_cacheable_transforms(representations=next_representations)
+
+        to_print = [repre.name for repre in representations] if len(representations) > 1 else representations[0].name
+        print(f">>> Adding {to_print} to dataset representations.")
         if len(to_remove) > 0:
             print(f"Removing old representations of {to_remove} from existing representation to avoid clash")
-            self.representations = [repr for repr in self.representations if not repr.name in to_remove]
-        self.representations.extend(representations)
+        self.representations = next_representations
         self.clear_cache()
 
     def remove_representation(self, names):

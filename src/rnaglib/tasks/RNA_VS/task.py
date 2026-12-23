@@ -414,6 +414,7 @@ class VirtualScreening(Task):
 
     def set_loaders(self, recompute: bool = True, **dataloader_kwargs):
         self.set_datasets(recompute=recompute)
+        self._validate_cached_loaders(dataloader_kwargs)
         train_kwargs = dict(dataloader_kwargs)
         if "collate_fn" not in train_kwargs:
             train_kwargs["collate_fn"] = Collater(self.train_dataset)

@@ -77,6 +77,7 @@ IONS = [
     "VO4",
     "ZN",
 ]
+_IONS_SET = frozenset(IONS)
 
 # The sets below are offered to callers as excluded_ligands, none of them is a
 # default: HARIBOSS keeps all of these deliberately, weak binders being hits for
@@ -269,7 +270,7 @@ def hariboss_filter(lig, cif_dict, mass_lower_limit=160, mass_upper_limit=1000,
         # typed "RNA linking" and argininamide "L-peptide linking", yet both are
         # ligands of the riboswitch and the aptamer that bind them
 
-        if lig_name in IONS:
+        if lig_name in _IONS_SET:
             # if verbose: print("ION")
             return "ion"
 
@@ -427,7 +428,7 @@ def get_small_partners(cif, mmcif_dict=None, radius=6, mass_lower_limit=160,
         lig_name = het_flag[2:]
         if lig_name == "HOH":
             continue
-        if lig_name in IONS:
+        if lig_name in _IONS_SET:
             selected = "ion"
         elif lig_name in excluded_set:
             continue
