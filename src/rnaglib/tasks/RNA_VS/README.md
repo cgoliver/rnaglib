@@ -1,69 +1,48 @@
-# RNA-VS
+# RNA-VS (`rna_vs`)
 
-In this directory you can find the implementation of the `RNA-VS` task.
-Given the structure of an RNA binding-site and of a small molecule, we train a model to predict a compatibility score.
-This model can then be used as a virtual-screening tool, as introduced in:
+Structure-based RNA virtual screening benchmark built natively from `rnaglib` DB v3.1.0 graphs, inspired by [RNAmigos2](https://www.nature.com/articles/s41467-025-57852-0). Given an RNA binding pocket and a library of candidate small molecules, models score compounds so true binders rank ahead of decoys.
 
-> RNAmigos2: Fast and accurate structure-based RNA virtual screening with semi-supervised graph learning and large-scale
-> docking data. Juan G. Carvajal-Patiño, Vincent Mallet, David Becerra, Luis Fernando Niño Vasquez, Carlos Oliver,
-> Jérôme Waldispühl bioRxiv (2024) <https://doi.org/10.1101/2023.11.23.568394>
+## Dataset Construction & Splitting
 
-The metric used is the AuROC, which approximately equates the expected rank of active compounds of a binding site
-among decoys.
+On full DB v3.1.0, the default pipeline builds **352 pockets** across **125 molecule clusters** and **242 unique actives** (`239 train / 54 val / 59 test`):
 
-In this task, binding sites were clustered into groups of homologous binding sites, using RMscores (a structural
-similarity method). The groups were then split following a strict structural split introduced in the paper.
+1. **Pocket extraction**: Extracts non-covalent ligand copies from DB v3.1.0 (`binding_small-molecule-4.0A`). Residues within 4.0 Å form the pocket core (`in_pocket=True`), expanded with the 8.0 Å spatial shell plus 2-hop 2.5D BFS context (`size_thresholds=(6, 250)`). All `binding_small-molecule*` attributes and `ligand_to_smiles` are stripped from pocket graphs to prevent label leakage.
+2. **Filtering**: Requires ≥ 5 RNA contacts at 4.0 Å and resolves CCD codes to canonical SMILES (bundled 414-code table with optional RCSB API fallback). Drops crystallization additives, polyamines, buffers, and tRNA-attached amino acids (`rnaglib.transforms.annotate.small_molecule`), protein-structured pockets (`max_pocket_protein_frac=0.25`), and RNA molecules `> 500` nt (`max_molecule_length=500`, excluding full ribosomes). Riboswitch cofactors (`SAM`, `TPP`, `FMN`, `PRF`, `AMZ`, …) are retained for ROBIN compatibility.
+3. **Deduplication & merging**: Deduplicates repeat PDB depositions of the same `(molecule, ligand, site)` by keeping the highest-resolution representative, then merges overlapping multi-ligand sites on the same RNA via single-linkage Jaccard (≥ 0.25, capped at 5 sites/molecule).
+4. **Homology-free splitting**: Clusters whole RNA molecules using two-tier US-align (`TM_long >= 0.50` or `min_len >= 20 & TM_short >= 0.70`) plus sequence identity (≥ 0.90) via `rnaglib.utils.pocket_utils`, splits clusters 70/15/15, and strictly holds out the 4 canonical ROBIN riboswitches (`2gdi`/`TPP`, `5btp`/`ZTP`, `2qwy`/`SAM_ll`, `3fu2`/`PreQ1`) in `test`.
+5. **Split-scoped decoys**: Builds per-pocket `pdb_decoys` (other curated PDB RNA ligands outside the pocket's cluster and Tanimoto `< 0.85`, scoped to `train` actives for `train` and `train ∪ val` actives for `val` to prevent test-ligand leakage) and `matched_decoys` (property-matched, Tanimoto `< 0.40` decoys selected by `MatchedDecoyBuilder` from the bundled 6,099-compound ChEMBL pool `data/chembl_matched_decoys.json.gz`, reproducible via `data/build_chembl_decoy_pool.py` and disjoint from ROBIN).
 
-This task implementation deviates a bit from the general Task API, because it involves loaders returning more than an
-RNA, and distinct dataloaders for training (returning pairs of RNA, compound) and testing (pairs of RNA, list of
-compounds).
+## Evaluation Regimes & Metrics
 
-## Project Structure
+`task.evaluate(model)` evaluates a model on **four complementary screening regimes**:
 
-This repository contains seven files:
+1. `pdb_selectivity`: rank each pocket's actives against other curated PDB RNA ligands (excluding cluster actives and Tanimoto ≥ 0.85 analogues).
+2. `cross_pocket`: N×N selectivity across unique test actives (any pocket-blind model scores `0.500`).
+3. `matched_decoys`: rank actives against physicochemical property-matched ChEMBL decoys (Tanimoto `< 0.40`, disjoint from ROBIN) selected by `MatchedDecoyBuilder`.
+4. `robin`: zero-shot screening of 24,493 experimentally assayed compounds on the held-out ROBIN riboswitch targets.
 
-1. `build_data.py`
-2. `demo.py`
-3. `ligands.py`
-4. `model_dgl.py`
-5. `model_pyg.py`
-6. `task.py`
+Results are returned as a flat `{regime}/{metric}` dictionary:
+- **Ranking metrics** (tie-averaged, computed for every regime): `auroc`, `auprc`, `ef_1`, `ef_5`, `ef_10`, and `bedroc_20`.
+- **Seen vs. unseen ligand split** (`pdb_selectivity`, `matched_decoys`): `auroc_seen_ligand` and `auroc_unseen_ligand`.
+- **Rognan pocket-swap controls** (`pdb_selectivity`, `matched_decoys`, `robin`): `rognan_auroc` (score when pairing each library with non-homologous pockets) and `delta_auroc = auroc - rognan_auroc`. Use `task.pocket_blind_baselines()` to measure ligand-only shortcuts directly.
 
+## Files & Quick Start
 
-### build_data.py
+- `ligands.py`: `LigandEncoder` (`"morgan"`, `"maccs"`, or 2D PyG `"graph"`), `MatchedDecoyBuilder`, train/eval ligand representations, ChEMBL decoy & ROBIN loaders.
+- `data/build_chembl_decoy_pool.py`: documented script to regenerate `data/chembl_matched_decoys.json.gz` from the public ChEMBL REST API.
+- `build_data.py`: Functional 5-stage curation pipeline (`step1_extract_pockets` → `step2_cluster_rna_molecules` → `step3_dedup_and_merge_sites` → `step4_split_by_rna_cluster` → `step5_build_screening_decoys`, orchestrated by `build_vs_dataset`).
+- `task.py`: `VirtualScreening`, node-order-aligned `InPocketRepresentation`, metrics, and `pocket_blind_baselines()`.
+- `model.py` / `demo.py`: Simple BCE PyG dual-encoder baseline (`VSPygModel`) and runnable demo.
 
-This script encapsulates the data creation:
+```python
+from rnaglib.tasks.RNA_VS import VirtualScreening, VSPygModel
+from rnaglib.transforms import GraphRepresentation
 
-- Extracting the pockets and annotating their inner part with an 'in_pocket' feature.
-- Computing all ligand representations as graphs and saving them in a pickle object
+task = VirtualScreening(root="RNA_VS_demo", ligand_encoding="morgan", debug=True)
+task.add_representation(GraphRepresentation(framework="pyg"))
+task.get_split_loaders(batch_size=16, shuffle=True)
 
-### demo.py
-
-This file contains a demonstration of how to use the `RNA-VS` task, to train a simple model.
-It trains a small RGCN encoder and outputs some performance metrics.
-It can be easily expanded for further model development.
-
-### ligands.py
-
-This file contains the ligand related logic. 
-
-Since the binding pockets are clustered into groups, a single binding site is associated to several actives and decoys.
-At train time, we choose to use a positive or negative pair with a balanced probability.
-Then we sample an active (resp. inactive) from the corresponding group, and train on the resulting pair.
-
-At test time, we use all actives and inactives associated to a binding site and rank them with our method.
-
-It also contains the logic to encode a ligand as a graph.
-
-### model_{pyg/dgl}.py
-
-Script defining the model architecture for this task.
-Note that the final model should implement a `predict_ligands(pocket, ligands)` method (to rank compounds).
-
-### task.py
-
-The script combining all these methods together.
-It handles building the data and follows the general Task API:
-
-- task.get_split_loaders(dataset_kwargs=None, dataloader_kwargs=None)
-- task.evaluate(model)
+model = VSPygModel.from_task(task)
+model.train_model(task, epochs=20)
+metrics = model.evaluate(task, split="test", include_rognan=True)
+```

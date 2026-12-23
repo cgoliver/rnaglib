@@ -5,7 +5,8 @@ TASKS = ["rna_cm",
          "rna_ligand",
          "rna_prot",
          "rna_site",
-         "rna_site_bench" 
+         "rna_site_bench",
+         "rna_vs",
          ]
 
 

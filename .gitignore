@@ -64,6 +64,13 @@ create_pickle.py
 *.7z
 *.gz
 
+# Tracked RNA_VS and shared pocket_utils data assets
+!src/rnaglib/utils/ecoli_rrna_reference.json
+!src/rnaglib/tasks/RNA_VS/data/ccd_to_smiles.json
+!src/rnaglib/tasks/RNA_VS/data/chembl_matched_decoys.json.gz
+!src/rnaglib/tasks/RNA_VS/data/ligand_exclusions.json
+!src/rnaglib/tasks/RNA_VS/data/robin_hts.json.gz
+
 # Debug scripts do not need to be tracked
 *debug*
 

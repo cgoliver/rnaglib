@@ -1,0 +1,30 @@
+{
+  "_doc": "VS-specific extra excluded codes (supplementing POLYAMINES, CRYSTALLIZATION_ADDITIVES, TRNA_AMINO_ACIDS, and NUCLEOTIDE_LIGANDS from rnaglib.transforms.annotate.small_molecule) and ROBIN zero-shot HTS target specifications.",
+  "extra_excluded_codes": [
+    "SPE", "PUT", "NSP",
+    "B3P", "HEZ", "ACT", "SO4", "PO4",
+    "SUC", "TRE", "MAN", "GAL", "GLC", "NAG"
+  ],
+  "robin_targets": {
+    "TPP": {
+      "pdbid": "2gdi",
+      "ligand_code": "TPP",
+      "hit_column": "TPP_hit"
+    },
+    "ZTP": {
+      "pdbid": "5btp",
+      "ligand_code": "AMZ",
+      "hit_column": "ZTP_hit"
+    },
+    "SAM_ll": {
+      "pdbid": "2qwy",
+      "ligand_code": "SAM",
+      "hit_column": "SAM_ll_hit"
+    },
+    "PreQ1": {
+      "pdbid": "3fu2",
+      "ligand_code": "PRF",
+      "hit_column": "PreQ1_hit"
+    }
+  }
+}

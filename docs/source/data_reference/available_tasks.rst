@@ -48,7 +48,7 @@ To get a list of all available task IDs::
      - Multi-regime RNA virtual screening with PDB selectivity, property-matched decoys, Rognan pocket-swap controls, and zero-shot ROBIN HTS evaluation.
      - ``VirtualScreening``
      - 352 (239/54/59)
-     - RNAglib / ROBIN
+     - RNAglib / ROBIN / [Carvajal-Patino_2023]_
    * - ``rna_site``
      - Prediction of whether a residue is part of a small-molecule binding site.
      - ``BindingSite``

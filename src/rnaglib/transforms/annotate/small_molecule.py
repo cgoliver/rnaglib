@@ -113,6 +113,17 @@ BUFFERS_AND_ENHANCERS = {
 
 CRYSTALLIZATION_ADDITIVES = PEG_FRAGMENTS | BUFFERS_AND_ENHANCERS
 
+# Common aminoacyl / peptidyl ligands covalently attached to tRNA 3'-ends in ribosomes
+TRNA_AMINO_ACIDS = {"FME", "F3N", "PHE", "HFA"}
+
+# Free nucleotide / nucleoside triphosphate & monophosphate codes (kept by default in VS
+# for riboswitch/ROBIN compatibility, offered here so tasks can exclude them uniformly)
+NUCLEOTIDE_LIGANDS = {
+    "GTP", "5GP", "GMP", "AMP", "ATP", "ADP", "ADN",
+    "3AD", "3AT", "DGP", "GCP", "N6E", "PPS", "G4P",
+    "CTP", "UTP", "CDP", "UDP", "CMP", "UMP",
+}
+
 SMILES_CACHE = {}
 
 
@@ -298,11 +309,17 @@ def get_smiles_from_rcsb(ligand_code):
     except KeyError:
         base_url = f"https://data.rcsb.org/rest/v1/core/chemcomp/{ligand_code.upper()}"
         try:
-            response = requests.get(base_url)
+            response = requests.get(base_url, timeout=15)
             response.raise_for_status()  # Raise an error for HTTP issues
             data = response.json()
-            # Extract SMILES string
-            smiles = data.get("rcsb_chem_comp_descriptor", {}).get("smiles")
+            # Extract SMILES string (RCSB migrated from lowercase 'smiles' to 'SMILES_stereo'/'SMILES')
+            desc = data.get("rcsb_chem_comp_descriptor") or {}
+            smiles = (
+                desc.get("SMILES_stereo")
+                or desc.get("SMILES")
+                or desc.get("smilesstereo")
+                or desc.get("smiles")
+            )
             SMILES_CACHE[ligand_code] = smiles
             return smiles
         except requests.exceptions.RequestException as e:

@@ -1,65 +1,31 @@
-import time
-import torch
-import torch.optim as optim
+"""End-to-end demonstration of VirtualScreening (``rna_vs``)."""
 
-from rnaglib.tasks.RNA_VS.task import VirtualScreening
+from rnaglib.tasks.RNA_VS import VirtualScreening, VSPygModel
 from rnaglib.transforms import GraphRepresentation
 from rnaglib.utils.misc import set_seed
 
-seed = 1
-set_seed(seed)
+if __name__ == "__main__":
+    set_seed(42)
 
-# Create a task, we need to choose a framework for the ligand representation
-framework = 'pyg'
-ta = VirtualScreening(root='RNA_VS', ligand_framework=framework, debug=False, precomputed=True)
+    # Choose ligand_encoding in {"morgan", "maccs", "graph"} (2D PyG molecular graph).
+    # Set graph_path="path/to/rnaglib-all-3.1.0/graphs" for a full build, or debug=True locally.
+    task = VirtualScreening(
+        root="RNA_VS_demo",
+        ligand_encoding="morgan",
+        train_negative_mode="pdb",
+        debug=True,
+        recompute=True,
+    )
+    task.add_representation(GraphRepresentation(framework="pyg"))
+    task.get_split_loaders(batch_size=8, shuffle=True, num_workers=0)
 
-# Adding representation for RNAs
-ta.add_representation(GraphRepresentation(framework=framework))
+    print("Task metadata:", task.describe())
+    print("Pocket-blind baselines:", task.pocket_blind_baselines(split="test"))
 
-# Splitting dataset
-print("Splitting Dataset")
-loader_kwargs = {'batch_size': 16, 'shuffle': True, 'num_workers': 0}
-train, val, test = ta.get_split_loaders(recompute=False, **loader_kwargs)
-print(len(train.dataset))
-print(len(val.dataset))
-print(len(test.dataset))
+    model = VSPygModel.from_task(task, hidden_dim=64, num_layers=3)
+    model.train_model(task, epochs=10, log_every=5)
 
-info = ta.describe()
-
-# Create an encoding model. This model must implement a predict_ligands(pocket, ligands) method
-if framework == 'pyg':
-    from rnaglib.tasks.RNA_VS.model_pyg import RNAEncoder, LigandGraphEncoder, Decoder, VSModel
-else:
-    from rnaglib.tasks.RNA_VS.model_dgl import RNAEncoder, LigandGraphEncoder, Decoder, VSModel
-
-model = VSModel(encoder=RNAEncoder(), lig_encoder=LigandGraphEncoder(), decoder=Decoder())
-assert hasattr(model, 'predict_ligands') and callable(getattr(model, 'predict_ligands'))
-
-# Train
-optimizer = optim.Adam(model.parameters(), lr=0.001)
-criterion = torch.nn.BCELoss()
-epochs = 0
-t0 = time.time()
-for k in range(epochs):
-    for i, batch in enumerate(train):
-        pockets = batch['graph']
-        in_pocket = torch.tensor(batch['in_pocket'])
-        pockets.in_pocket = in_pocket
-
-        ligands = batch['ligand']["ligands"]
-        actives = batch['ligand']["actives"]
-        actives = torch.tensor(actives, dtype=torch.float32)
-        optimizer.zero_grad()
-        preds = model(pockets, ligands)
-        loss = criterion(input=torch.flatten(preds), target=actives)
-        loss.backward()
-        optimizer.step()
-        # if i > 3:
-        #     break
-        if not i % 5:
-            print(f'Epoch {k}, batch {i}/{len(train)}, '
-                  f'loss: {loss.item():.4f}, time: {time.time() - t0:.1f}s')
-
-model = model.eval()
-print(f"Results for seed {seed}:")
-final_vs = ta.evaluate(model)
+    metrics = model.evaluate(task, split="test", include_rognan=True)
+    print("\nTest evaluation:")
+    for k, v in sorted(metrics.items()):
+        print(f"  {k:40s}: {v:.4f}")
