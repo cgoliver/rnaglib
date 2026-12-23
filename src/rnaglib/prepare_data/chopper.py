@@ -10,7 +10,6 @@ import os.path as osp
 import multiprocessing as mlt
 
 import numpy as np
-from sklearn.decomposition import PCA
 import networkx as nx
 
 from rnaglib.algorithms import dangle_trim, gap_fill
@@ -18,15 +17,23 @@ from rnaglib.utils import load_json, dump_json
 
 def block_pca(residues):
     """
-    Get PCA of coordinates in block of residues.
+    Get PCA of coordinates in block of residues via direct 3x3 covariance eigendecomposition
+    (avoids sklearn.decomposition.PCA estimator validation overhead inside recursion).
 
     :param residues: list of tuples (node_id, coordinate)
     :return: PCA coordinates for each residue
     """
-
-    coords = np.array([coord for _, coord in residues])
-    pca = PCA()
-    return pca.fit_transform(coords)
+    coords = np.asarray([coord for _, coord in residues], dtype=np.float64)
+    centered = coords - coords.mean(axis=0)
+    cov = centered.T @ centered
+    _, evecs = np.linalg.eigh(cov)
+    # Descending eigenvalue order with deterministic sign (largest-abs component positive, matching sklearn)
+    comps = evecs[:, ::-1]
+    max_abs_rows = np.argmax(np.abs(comps), axis=0)
+    signs = np.sign(comps[max_abs_rows, np.arange(comps.shape[1])])
+    signs[signs == 0] = 1.0
+    comps = comps * signs
+    return centered @ comps
 
 def pca_chop(residues):
     """
