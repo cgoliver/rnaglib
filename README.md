@@ -48,7 +48,7 @@ In this readme we briefly review the functionality of rnaglib:
 ## Benchmark ML models on RNA 3D structures (**new**)
 
 We now provide datasets of RNA 3D structures ready-to-use for machine learning model benchmarking in seven
-biologically relevant tasks.
+biologically relevant tasks (`rna_cm`, `rna_go`—defaulting to Biological Process with optional Molecular Function and Cellular Component aspects, `rna_if`, `rna_ligand`, `rna_prot`, `rna_site`, and `rna_vs`, plus literature reference splits `rna_if_bench` and `rna_site_bench`).
 Moreover, we provide many tools to create your own new tasks.
 A more detailed description is provided in the [Tasks' README ](src/rnaglib/tasks/README.md) and in the
 [documentation](https://rnaglib.org/en/latest/data_reference/available_tasks.html).

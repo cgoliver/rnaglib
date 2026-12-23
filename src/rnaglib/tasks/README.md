@@ -8,13 +8,13 @@ Those tasks include:
 * Principled way to compute metrics
 
 Each task definition is found in its named directory: 
-* [RNA_CM](./RNA_CM)
-* [RNA_GO](./RNA_GO)
-* [RNA_IF](./RNA_IF)
-* [RNA_Ligand](./RNA_Ligand)
-* [RNA_Prot](./RNA_Prot)
-* [RNA_Site](./RNA_Site)
-* [RNA_VS](./RNA_VS)
+* [RNA_CM](./RNA_CM) — natural chemical modification detection (`rna_cm`)
+* [RNA_GO](./RNA_GO) — Gene Ontology function tagging (`rna_go`, defaults to `ontology="biological_process"`; `"molecular_function"` and `"cellular_component"` are also available as optional aspects)
+* [RNA_IF](./RNA_IF) — inverse folding (`rna_if`, plus `rna_if_bench` for `gRNAde`)
+* [RNA_Ligand](./RNA_Ligand) — binding pocket ligand recognition-mode classification (`rna_ligand`)
+* [RNA_Prot](./RNA_Prot) — protein-binding interface prediction (`rna_prot`)
+* [RNA_Site](./RNA_Site) — small-molecule binding-site detection (`rna_site`, plus `rna_site_bench` for `RNASite`)
+* [RNA_VS](./RNA_VS) — small-molecule virtual screening (`rna_vs`)
 
 Each contains a brief description as well as a `demo.py` script which trains a simple model on the task and outputs 
 relevant metrics. More tutorials can be found in the online documentation ([**rnaglib.org**](https://rnaglib.org)).

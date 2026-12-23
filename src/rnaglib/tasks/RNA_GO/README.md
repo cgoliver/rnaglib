@@ -3,8 +3,11 @@
 In this directory you can find the implementation of the `RNA-GO` task, a close equivalent of the GO-term
 prediction task for proteins introduced by DeepFRI and evaluated as in GearNet.
 
-It provides a dataset of RNA chains labeled with Gene Ontology (GO) terms, one task per GO aspect
-(`ontology="molecular_function"`, `"biological_process"`, or `"cellular_component"`). Annotations come from
+It provides a single task (`rna_go`) that defaults to the **Biological Process** ontology aspect
+(`ontology="biological_process"`, stored under `rna_go_bp`: 652 RNAs, 6 classes on DB v3.1.0). The other two
+GO aspects are also supported as optional variants via the `ontology` argument:
+`ontology="molecular_function"` (`rna_go_mf`: 1,135 RNAs, 3 classes) and `ontology="cellular_component"`
+(`rna_go_cc`: 129 RNAs, 2 classes). Annotations come from
 Rfam's own family-to-GO curation (`rfam2go`), joined onto PDB chains via `Rfam.pdb`, then propagated up the GO
 DAG under the true-path rule so that labels reflect shared function across families rather than acting as a
 proxy for Rfam family identity. GO terms are then frequency-filtered (`min_count`/`max_frequency`, following
