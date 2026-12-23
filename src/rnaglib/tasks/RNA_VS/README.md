@@ -46,3 +46,16 @@ model = VSPygModel.from_task(task)
 model.train_model(task, epochs=20)
 metrics = model.evaluate(task, split="test", include_rognan=True)
 ```
+
+### Expected Output (`VSPygModel`, `morgan`, 20 epochs, full DB v3.1.0)
+
+Running the baseline above on the full 352-pocket DB v3.1.0 build (`debug=False`, `set_seed(42)`) yields reference test metrics across all four regimes (`debug=True` builds 9 pockets in ~15s for smoke-testing and omits `robin`):
+
+| Regime | `auroc` | `auroc_seen` / `unseen` | `rognan_auroc` (`delta_auroc`) | `ef_5` | `bedroc_20` | `n` |
+|---|---:|---:|---:|---:|---:|---:|
+| `pdb_selectivity` | 0.742 | 0.823 / 0.682 | 0.673 (+0.069) | 2.52 | 0.115 | 59 pockets |
+| `cross_pocket` | 0.580 | — | — | 1.50 | 0.090 | 26 unique |
+| `matched_decoys` | 0.733 | 0.809 / 0.676 | 0.665 (+0.068) | 6.32 | 0.378 | 59 pockets |
+| `robin` | 0.431 | — | 0.428 (+0.003) | 0.62 | 0.033 | 4 targets |
+
+The small positive `delta_auroc` (+0.069) and `cross_pocket` AUROC (0.580) show the simple BCE baseline captures modest pocket specificity on PDB pockets, while near-random zero-shot `robin` performance leaves clear headroom for stronger 3D encoders, pretraining, or ranking objectives.
