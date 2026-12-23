@@ -145,20 +145,26 @@ def nc_clean_dir(graph_dir, dump_dir):
 
 def incident_nodes(graph, nodes):
     """
-    Returns set of nodes in $graph$ incident to input nodes.
+    Returns set of nodes in $graph$ incident to input nodes in O(sum_{u in core} deg(u)).
 
     :param graph: A networkx graph
     :param nodes: set of nodes in graph
 
-    :return: set of nodes around the input the set of nodes according to the connectivity of the graph
+    :return: set of nodes around the input set of nodes according to the connectivity of the graph
     """
     core = set(nodes)
     hits = set()
-    for u, v in graph.edges():
-        if u in core and v not in core:
-            hits.add(v)
-        if u not in core and v in core:
-            hits.add(u)
+    is_directed = graph.is_directed()
+    for u in core:
+        if u not in graph:
+            continue
+        for v in graph.neighbors(u):
+            if v not in core:
+                hits.add(v)
+        if is_directed:
+            for v in graph.predecessors(u):
+                if v not in core:
+                    hits.add(v)
     return hits
 
 
@@ -224,25 +230,38 @@ def bfs(graph, initial_nodes, nc_block=False, depth=2, label="label"):
     :param initial_nodes: single or iterable node
     :param depth: The number of hops to conduct from our roots
 
-    :return: list of nodes
+    :return: set of visited nodes
     """
-    if isinstance(initial_nodes, list) or isinstance(initial_nodes, set):
-        total_nodes = [set(initial_nodes)]
-    else:
-        total_nodes = [set(initial_nodes)]
-    for d in range(depth):
-        depth_ring = set()
-        e_labels = set()
-        for n in total_nodes[d]:
+    frontier = set(initial_nodes)
+    visited = set(frontier)
+    if not nc_block:
+        for _ in range(depth):
+            next_frontier = set()
+            for n in frontier:
+                for nei in graph.neighbors(n):
+                    if nei not in visited:
+                        visited.add(nei)
+                        next_frontier.add(nei)
+            if not next_frontier:
+                break
+            frontier = next_frontier
+        return visited
+
+    canonical_set = {"CWW", "B53", ""}
+    for _ in range(depth):
+        next_frontier = set()
+        has_nc = False
+        for n in frontier:
             for nei in graph.neighbors(n):
-                depth_ring.add(nei)
-                e_labels.add(graph[n][nei][label])
-        if nc_block and e_labels.issubset({"CWW", "B53", ""}):
+                if graph[n][nei][label] not in canonical_set:
+                    has_nc = True
+                if nei not in visited:
+                    next_frontier.add(nei)
+        if not has_nc:
             break
-        else:
-            total_nodes.append(depth_ring)
-    total_nodes = set().union(*total_nodes)
-    return total_nodes
+        visited.update(next_frontier)
+        frontier = next_frontier
+    return visited
 
 
 def extract_graphlet(graph, n, size=1, label="LW"):
@@ -778,25 +797,28 @@ def get_sequences(graph: nx.Graph,
     return sequences
 
 
+_CANONICAL_EDGE_TYPES = frozenset(("B53", "B35", "CWW"))
+
+
 def remove_noncanonical_edges(graph: nx.Graph) -> nx.Graph:
     """Return a copy of ``graph`` keeping only canonical (cWW) and backbone (B53/B35) edges.
 
     :param graph: NetworkX graph (simple or multigraph) with ``LW`` edge labels.
-    :return: Deep copy of ``graph`` with all non-canonical edges removed.
+    :return: Copy of ``graph`` with all non-canonical edges removed.
     """
-    canonical_types = {"B53", "B35", "CWW"}
-    g_new = copy.deepcopy(graph)
-    if g_new.is_multigraph():
-        remove_edges = [
-            (u, v, key)
-            for u, v, key, data in g_new.edges(keys=True, data=True)
-            if str(data.get("LW", "")).upper() not in canonical_types
-        ]
+    g_new = graph.__class__()
+    g_new.graph = graph.graph.copy()
+    g_new.add_nodes_from((n, dict(data)) for n, data in graph.nodes(data=True))
+    if graph.is_multigraph():
+        g_new.add_edges_from(
+            (u, v, key, dict(data))
+            for u, v, key, data in graph.edges(keys=True, data=True)
+            if str(data.get("LW", "")).upper() in _CANONICAL_EDGE_TYPES
+        )
     else:
-        remove_edges = [
-            (u, v)
-            for u, v, data in g_new.edges(data=True)
-            if str(data.get("LW", "")).upper() not in canonical_types
-        ]
-    g_new.remove_edges_from(remove_edges)
+        g_new.add_edges_from(
+            (u, v, dict(data))
+            for u, v, data in graph.edges(data=True)
+            if str(data.get("LW", "")).upper() in _CANONICAL_EDGE_TYPES
+        )
     return g_new

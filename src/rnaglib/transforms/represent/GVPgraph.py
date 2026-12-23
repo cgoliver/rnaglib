@@ -9,6 +9,7 @@ import numpy as np
 
 from rnaglib.config.feature_encoders import NODE_FEATURE_MAP, EDGE_FEATURE_MAP
 from rnaglib.algorithms import fix_buggy_edges, internal_coords, internal_vecs, rbf_expansion, positional_encoding, normed_vec, get_backbone_coords, forward_reverse_vecs, get_sequences
+from rnaglib.transforms.featurize.features import _supports_fast_encode_nodes
 from rnaglib.utils import rbf_expand
 
 from .representation import Representation
@@ -157,9 +158,17 @@ class GVPGraphRepresentation(Representation):
 
             # Encode node scalar features
             conf_node_s_list = []
+            nodes_dict = graph._node
+            nodes_data = None
             for feature in self.node_scalar_features:
                 if feature in base_graph_node_features:
-                    node_feature_tensor = torch.stack([NODE_FEATURE_MAP[feature].encode(graph.nodes()[n][feature]) for n in node_map.keys()])
+                    enc = NODE_FEATURE_MAP[feature]
+                    if _supports_fast_encode_nodes(enc):
+                        if nodes_data is None:
+                            nodes_data = [(n, nodes_dict[n]) for n in node_map]
+                        node_feature_tensor = enc.encode_nodes(nodes_data, feature)
+                    else:
+                        node_feature_tensor = torch.stack([enc.encode(nodes_dict[n][feature]) for n in node_map])
                     conf_node_s_list.append(node_feature_tensor)
             if compute_frame_coords:
                 dihedrals, angles, lengths = internal_coords(coords, mask_coords)
@@ -201,11 +210,25 @@ class GVPGraphRepresentation(Representation):
             node_map_list.append(new_node_map)
 
             if self.graph_construction == "knn":
-                # K-nearest neighbour graph using pure PyTorch (no pyg-lib/torch-cluster required)
+                # K-nearest neighbour graph (use O(N log N) cKDTree for large RNAs on CPU)
                 num_valid = masked_coords.size(0)
                 k = min(self.top_k, max(0, num_valid - 1))
                 if k == 0:
                     edge_index = torch.empty((2, 0), dtype=torch.long, device=masked_coords.device)
+                elif num_valid > 512 and masked_coords.device.type == "cpu" and bool(torch.isfinite(masked_coords).all()):
+                    from scipy.spatial import cKDTree
+
+                    coords_np = masked_coords.detach().numpy()
+                    tree = cKDTree(coords_np)
+                    _, nn_idx = tree.query(coords_np, k=k + 1)
+                    if nn_idx.ndim == 1:
+                        nn_idx = nn_idx[:, None]
+                    self_pos = np.arange(num_valid)[:, None]
+                    not_self = nn_idx != self_pos
+                    mask = not_self & (np.cumsum(not_self, axis=1) <= k)
+                    src = np.repeat(np.arange(num_valid, dtype=np.int64), k)
+                    tgt = nn_idx[mask].astype(np.int64)
+                    edge_index = to_undirected(torch.from_numpy(np.vstack([src, tgt])))
                 else:
                     dist_matrix = torch.cdist(masked_coords, masked_coords)
                     dist_matrix.fill_diagonal_(float("inf"))
@@ -234,39 +257,47 @@ class GVPGraphRepresentation(Representation):
         edge_v_list = []
         for graph, features_dict, nucleotide_coords, cur_node_map in zip(graph_list, features_dict_list, nucleotide_coords_list, node_map_list):
 
+            # Compute edge displacement vector once for both edge_v and edge_lengths
+            raw_edge_vector = nucleotide_coords[edge_index[0]] - nucleotide_coords[edge_index[1]]
+
             # Encode edge vector features
             conf_edge_v_list = []
             if "unit_vector" in self.edge_vector_features:
-                # Edge displacement vectors: num_edges x num_res x 3
-                edge_vector = nucleotide_coords[edge_index[0]] - nucleotide_coords[edge_index[1]]
-                edge_vector = normed_vec(edge_vector).unsqueeze_(-2)
+                # Edge displacement vectors: num_edges x 1 x 3
+                edge_vector = normed_vec(raw_edge_vector).unsqueeze_(-2)
                 conf_edge_v_list.append(edge_vector)
-            edge_v = torch.cat(conf_edge_v_list, dim = -2)
-            
+            edge_v = torch.cat(conf_edge_v_list, dim=-2)
 
             # Encode edge scalar features
             conf_edge_s_list = []
 
             if self.graph_construction == "base_pair":
+                edges_data = None
                 for feature in self.edge_scalar_features:
                     if feature in base_graph_edge_features:
-                        inverted_dict = {v: k for k, v in cur_node_map.items()}
-                        feature_list = []
-                        for pair in edge_index.T.tolist():
-                            names_pair = (inverted_dict[pair[0]],inverted_dict[pair[1]])
-                            if names_pair in graph.edges():
-                                feature_list.append(EDGE_FEATURE_MAP[feature].encode(graph.edges()[names_pair][feature]))
-                            else:
-                                feature_list.append(EDGE_FEATURE_MAP[feature].encode_default())
-                        if feature_list:
-                            edge_feature_tensor = torch.stack(feature_list)
+                        if edges_data is None:
+                            inverted_dict = {v: k for k, v in cur_node_map.items()}
+                            edge_pairs = edge_index.t().tolist()
+                            edges_data = [
+                                (i, graph.get_edge_data(inverted_dict[u_i], inverted_dict[v_i]) or {})
+                                for i, (u_i, v_i) in enumerate(edge_pairs)
+                            ]
+                        enc = EDGE_FEATURE_MAP[feature]
+                        if _supports_fast_encode_nodes(enc):
+                            edge_feature_tensor = enc.encode_nodes(edges_data, feature)
                         else:
-                            default_feat = EDGE_FEATURE_MAP[feature].encode_default()
-                            edge_feature_tensor = torch.empty((0, *default_feat.shape), dtype=default_feat.dtype)
+                            feature_list = [
+                                enc.encode(edata[feature]) if feature in edata else enc.encode_default()
+                                for _, edata in edges_data
+                            ]
+                            if feature_list:
+                                edge_feature_tensor = torch.stack(feature_list)
+                            else:
+                                default_feat = enc.encode_default()
+                                edge_feature_tensor = torch.empty((0, *default_feat.shape), dtype=default_feat.dtype)
                         conf_edge_s_list.append(edge_feature_tensor)
 
-            edge_vector = nucleotide_coords[edge_index[0]] - nucleotide_coords[edge_index[1]]
-            edge_lengths = torch.sqrt((edge_vector ** 2).sum(dim=-1) + self.distance_eps)
+            edge_lengths = torch.sqrt((raw_edge_vector ** 2).sum(dim=-1) + self.distance_eps)
             if "lengths" in self.edge_scalar_features:
                 log_edge_lengths = torch.log(edge_lengths).unsqueeze(-1)
                 conf_edge_s_list.append(log_edge_lengths)
@@ -278,7 +309,7 @@ class GVPGraphRepresentation(Representation):
                 edge_rbf = rbf_expand(edge_lengths, num_bins=self.num_rbf)
                 conf_edge_s_list.append(edge_rbf)
             if "disto_features" in self.edge_scalar_features:
-                with open(os.path.join(self.distograms_path,f"{self.distogram_files_prefix}{graph.name}{self.distogram_files_suffix}"),"rb") as f:
+                with open(os.path.join(self.distograms_path, f"{self.distogram_files_prefix}{graph.name}{self.distogram_files_suffix}"), "rb") as f:
                     distogram_dict = pickle.load(f)
                     distogram = distogram_dict["distogram"]["softmax"]
                 nb_bins = distogram.shape[2]
@@ -286,19 +317,19 @@ class GVPGraphRepresentation(Representation):
                 sorted_distogram_residues = [item for chain in sorted(chain_dict.keys()) for item in chain_dict[chain][1]]
                 distogram_map = {n: i for i, n in enumerate(sorted_distogram_residues)}
                 sorted_graph_residues = list(cur_node_map.keys())
-                edge_distograms = [None] * edge_index.size(1)
-                for idx, (i, j) in enumerate(edge_index.t()):
-                    res_i = distogram_map.get(sorted_graph_residues[i])
-                    res_j = distogram_map.get(sorted_graph_residues[j])
-                    if res_i is not None and res_j is not None:
-                        distance = distogram[res_i, res_j]
-                    else:
-                        # if distogram is not available for this edge, replace it with the Gaussian RBF of its distance
-                        edge_rbf = rbf_expand(edge_lengths[idx], num_bins=nb_bins)
-                        distance = edge_rbf.detach().cpu().numpy().flatten()
-                    edge_distograms[idx] = distance
-
-                disto_features = torch.tensor(edge_distograms)
+                # Vectorized distogram index lookup + batched RBF fallback for missing entries
+                node_to_disto = np.array([distogram_map.get(r, -1) for r in sorted_graph_residues], dtype=np.int64)
+                ei_np = edge_index.detach().cpu().numpy()
+                di = node_to_disto[ei_np[0]]
+                dj = node_to_disto[ei_np[1]]
+                valid_e = (di >= 0) & (dj >= 0)
+                disto_np = np.empty((edge_index.size(1), nb_bins), dtype=np.float32)
+                if np.any(valid_e):
+                    disto_np[valid_e] = distogram[di[valid_e], dj[valid_e]]
+                if not np.all(valid_e):
+                    missing_idx = torch.from_numpy(np.flatnonzero(~valid_e)).to(edge_lengths.device)
+                    disto_np[~valid_e] = rbf_expand(edge_lengths[missing_idx], num_bins=nb_bins).detach().cpu().numpy()
+                disto_features = torch.from_numpy(disto_np).to(edge_lengths.device)
                 conf_edge_s_list.append(disto_features)
             if "posenc" in self.edge_scalar_features:
                 # Edge positional encodings: num_edges x num_conf x num_posenc

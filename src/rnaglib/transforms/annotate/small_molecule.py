@@ -330,6 +330,35 @@ def get_smiles_from_rcsb(ligand_code):
             return None
 
 
+def _build_chem_comp_weights(cif_dict):
+    """Pre-index _chem_comp.id -> float formula_weight for O(1) lookup."""
+    ids = cif_dict.get("_chem_comp.id")
+    weights = cif_dict.get("_chem_comp.formula_weight")
+    if ids is None or weights is None:
+        return {}
+    if isinstance(ids, str):
+        ids = [ids]
+        weights = [weights]
+    out = {}
+    for cid, w in zip(ids, weights):
+        try:
+            out[cid] = float(w)
+        except (ValueError, TypeError):
+            pass
+    return out
+
+
+def _build_allowed_atoms(additional_atoms=None, disallowed_atoms=None):
+    allowed_atoms = ["C", "H", "N", "O", "Br", "Cl", "F", "P", "Si", "B", "Se", "S"]
+    if additional_atoms is not None:
+        allowed_atoms += additional_atoms
+    if disallowed_atoms is not None:
+        disallowed = set(disallowed_atoms)
+        allowed_atoms = [a for a in allowed_atoms if a not in disallowed]
+    allowed_atoms += [atom_name.upper() for atom_name in allowed_atoms]
+    return set(allowed_atoms)
+
+
 def get_small_partners(cif, mmcif_dict=None, radius=6, mass_lower_limit=160,
                        mass_upper_limit=1000, verbose=False,
                        additional_atoms=None,
@@ -338,7 +367,8 @@ def get_small_partners(cif, mmcif_dict=None, radius=6, mass_lower_limit=160,
                        covalent_cutoff=2.0,
                        rna_nodes=None,
                        protein_contact_cutoff=4.0,
-                       min_rna_contacts=2):
+                       min_rna_contacts=2,
+                       radii=None):
     """
     Returns all the relevant small partners in the form of a dict of list of dicts:
     {'ligands': [
@@ -352,77 +382,124 @@ def get_small_partners(cif, mmcif_dict=None, radius=6, mass_lower_limit=160,
                      'rna_neighs': ['x', y , z]}
                      }
 
-    :param cif: path to a mmcif file
-    :param mmcif_dict: if it got computed already
-    :return:
+    If ``radii`` (iterable of cutoffs) is provided, parses the mmCIF and builds the KDTree
+    once at ``max(radii)`` and returns ``{r: all_interactions_for_r}`` for every ``r`` in ``radii``.
     """
-    if verbose: print("Searching neibhors at {radius} cutoff.")
+    multi_mode = radii is not None
+    if multi_mode:
+        cutoffs = sorted(set(radii))
+        if not cutoffs:
+            return {}
+    else:
+        cutoffs = [radius]
+    max_radius = float(cutoffs[-1])
+    cutoffs_sq = [float(r) * float(r) for r in cutoffs]
+
+    if verbose: print(f"Searching neighbors at {cutoffs} cutoff.")
     structure_id = cif[-8:-4]
-    # print(f'Parsing structure {structure_id}...')
 
     mmcif_dict = MMCIF2Dict(cif) if mmcif_dict is None else mmcif_dict
     parser = FastMMCIFParser(QUIET=True)
     structure = parser.get_structure(structure_id, cif)
 
-    atom_list = unfold_entities(structure, "A")
-    neighbors = NeighborSearch(atom_list)
-
-    all_interactions = {"ligands": [], "ions": []}
-
     model = structure[0]
+    model_atoms = unfold_entities(model, "A")
     # scoped to one model, the copies of a residue in the other models of an NMR
     # ensemble sit within bonding distance of the ligand
-    model_neighbors = NeighborSearch(unfold_entities(model, "A"))
+    model_neighbors = NeighborSearch(model_atoms)
+    # Single-model structures (vast majority: X-ray/cryo-EM) share the exact same atom list
+    if len(structure) == 1:
+        neighbors = model_neighbors
+    else:
+        neighbors = NeighborSearch(unfold_entities(structure, "A"))
+
+    chem_weights = _build_chem_comp_weights(mmcif_dict)
+    allowed_atoms = _build_allowed_atoms(additional_atoms, disallowed_atoms)
+    excluded_set = set(excluded_ligands) if excluded_ligands is not None else ()
+
+    results_by_r = {r: {"ligands": [], "ions": []} for r in cutoffs}
+
     for res_1 in model.get_residues():
-        # Only look around het_flag
         het_flag = res_1.id[0]
-        if "H" in het_flag:
-            # if verbose:
-                # print(f"Processing {structure_id}: {het_flag}")
-            # hariboss select the right heteroatoms and look around ions and ligands
-            selected = hariboss_filter(
-                res_1, mmcif_dict, mass_lower_limit=mass_lower_limit,
-                mass_upper_limit=mass_upper_limit, verbose=verbose,
-                additional_atoms=additional_atoms,
-                disallowed_atoms=disallowed_atoms,
-                excluded_ligands=excluded_ligands
-            )
-            # if selected is None and verbose:
-                # print("Failed HARIBOSS filter.")
+        if "H" not in het_flag:
+            continue
 
-            # ions coordinate at around 2.0, only ligands are bond checked
-            if selected == "ligand" and is_chain_integrated(res_1, model_neighbors, covalent_cutoff):
-                if verbose: print(f"{res_1.id[0][2:]} chain integrated")
-                selected = None
+        lig_name = het_flag[2:]
+        if lig_name == "HOH":
+            continue
+        if lig_name in IONS:
+            selected = "ion"
+        elif lig_name in excluded_set:
+            continue
+        else:
+            lig_mass = chem_weights.get(lig_name)
+            if lig_mass is None or lig_mass < mass_lower_limit or lig_mass > mass_upper_limit:
+                continue
+            ligand_atoms = {atom.element for atom in res_1.get_atoms()}
+            if "C" not in ligand_atoms or not ligand_atoms.issubset(allowed_atoms):
+                continue
+            selected = "ligand"
 
-            # the RNA node set is only known when called from the transform
-            if selected == "ligand" and rna_nodes is not None and not is_rna_bound(
-                    res_1, model_neighbors, rna_nodes, protein_contact_cutoff, min_rna_contacts):
-                if verbose: print(f"{res_1.id[0][2:]} protein bound")
-                selected = None
+        # ions coordinate at around 2.0, only ligands are bond checked
+        if selected == "ligand" and is_chain_integrated(res_1, model_neighbors, covalent_cutoff):
+            if verbose: print(f"{lig_name} chain integrated")
+            continue
 
-            if selected is not None:  # ion or ligand
-                name = res_1.id[0][2:]
-                smiles = get_smiles_from_rcsb(name)
-                # the chain leads the id: a biopython residue id carries none, so two copies of one ligand sitting at
-                # equivalent positions in two chains share an id, and every consumer grouping residues by it welds
-                # their two sites into a single pocket. Measured on the v4 build, a quarter of the annotated sites
-                # spanned more than one chain and a third of those were geometrically impossible, up to 260A across
-                interaction_dict = {"id": (res_1.get_parent().id,) + tuple(res_1.id), "name": name, "smiles": smiles}
-                found_rna_neighbors = set()
-                for atom in res_1:
-                    # print(atom)
-                    for res_2 in neighbors.search(atom.get_coord(), radius=radius, level="R"):
-                        # Select for interactions with RNA
-                        if not (is_aa(res_2) or is_dna(res_2) or "H" in res_2.id[0]):
-                            # We found a hit
-                            rglib_resname = ".".join([structure_id, str(res_2.get_parent().id), str(res_2.id[1])])
-                            found_rna_neighbors.add(rglib_resname)
-                if len(found_rna_neighbors) > 0:
-                    found_rna_neighbors = sorted(list(found_rna_neighbors))
-                    interaction_dict["rna_neighs"] = found_rna_neighbors
-                    all_interactions[f"{selected}s"].append(interaction_dict)
-    return all_interactions
+        # the RNA node set is only known when called from the transform
+        if selected == "ligand" and rna_nodes is not None and not is_rna_bound(
+                res_1, model_neighbors, rna_nodes, protein_contact_cutoff, min_rna_contacts):
+            if verbose: print(f"{lig_name} protein bound")
+            continue
+
+        smiles = get_smiles_from_rcsb(lig_name)
+        # the chain leads the id: a biopython residue id carries none, so two copies of one ligand sitting at
+        # equivalent positions in two chains share an id, and every consumer grouping residues by it welds
+        # their two sites into a single pocket. Measured on the v4 build, a quarter of the annotated sites
+        # spanned more than one chain and a third of those were geometrically impossible, up to 260A across
+        lig_id = (res_1.get_parent().id,) + tuple(res_1.id)
+        if multi_mode:
+            # Query once at max_radius at atom level and record minimum squared distance per RNA residue
+            min_dist_sq_by_res = {}
+            for atom in res_1:
+                c1 = atom.get_coord()
+                x1, y1, z1 = float(c1[0]), float(c1[1]), float(c1[2])
+                for hit_atom in neighbors.search(c1, radius=max_radius, level="A"):
+                    res_2 = hit_atom.get_parent()
+                    if is_aa(res_2) or is_dna(res_2) or "H" in res_2.id[0]:
+                        continue
+                    c2 = hit_atom.get_coord()
+                    dx = float(c2[0]) - x1
+                    dy = float(c2[1]) - y1
+                    dz = float(c2[2]) - z1
+                    d2 = dx * dx + dy * dy + dz * dz
+                    rglib_resname = f"{structure_id}.{res_2.get_parent().id}.{res_2.id[1]}"
+                    prev = min_dist_sq_by_res.get(rglib_resname)
+                    if prev is None or d2 < prev:
+                        min_dist_sq_by_res[rglib_resname] = d2
+            if min_dist_sq_by_res:
+                for r, r_sq in zip(cutoffs, cutoffs_sq):
+                    neighs = sorted(k for k, d2 in min_dist_sq_by_res.items() if d2 <= r_sq)
+                    if neighs:
+                        results_by_r[r][f"{selected}s"].append(
+                            {"id": lig_id, "name": lig_name, "smiles": smiles, "rna_neighs": neighs}
+                        )
+        else:
+            found_rna_neighbors = set()
+            for atom in res_1:
+                for res_2 in neighbors.search(atom.get_coord(), radius=max_radius, level="R"):
+                    if not (is_aa(res_2) or is_dna(res_2) or "H" in res_2.id[0]):
+                        found_rna_neighbors.add(f"{structure_id}.{res_2.get_parent().id}.{res_2.id[1]}")
+            if found_rna_neighbors:
+                results_by_r[cutoffs[0]][f"{selected}s"].append(
+                    {
+                        "id": lig_id,
+                        "name": lig_name,
+                        "smiles": smiles,
+                        "rna_neighs": sorted(found_rna_neighbors),
+                    }
+                )
+
+    return results_by_r if multi_mode else results_by_r[cutoffs[0]]
 
 
 class SmallMoleculeBindingTransform(AnnotationTransform):
@@ -473,6 +550,23 @@ class SmallMoleculeBindingTransform(AnnotationTransform):
         rna_nodes = set(tuple(node.split(".")[1:]) for node in g.nodes())
 
         lig_to_smiles = {}
+        # Parse mmCIF and build NeighborSearch KDTree ONCE across all cutoffs (instead of len(cutoffs) times)
+        interactions_by_cutoff = get_small_partners(
+            cif,
+            mmcif_dict=mmcif_dict,
+            radii=self.cutoffs,
+            verbose=self.verbose,
+            mass_lower_limit=self.mass_lower_limit,
+            mass_upper_limit=self.mass_upper_limit,
+            additional_atoms=self.additional_atoms,
+            disallowed_atoms=self.disallowed_atoms,
+            excluded_ligands=self.excluded_ligands,
+            covalent_cutoff=self.covalent_cutoff,
+            rna_nodes=rna_nodes,
+            protein_contact_cutoff=self.protein_contact_cutoff,
+            min_rna_contacts=self.min_rna_contacts,
+        )
+
         for cutoff in self.cutoffs:
             # Reset both fields for every node before recomputing. A previous
             # pass over this same graph (e.g. a stale copy from before this
@@ -483,19 +577,7 @@ class SmallMoleculeBindingTransform(AnnotationTransform):
                 node_data[f"binding_ion_{cutoff}A"] = None
                 node_data[f"binding_small-molecule-{cutoff}A"] = None
 
-            # Fetch interactions with small molecules and ions
-            all_interactions = get_small_partners(cif, mmcif_dict=mmcif_dict,
-                                                  radius=cutoff,
-                                                  verbose=self.verbose,
-                                                  mass_lower_limit=self.mass_lower_limit,
-                                                  mass_upper_limit=self.mass_upper_limit,
-                                                  additional_atoms=self.additional_atoms,
-                                                  disallowed_atoms=self.disallowed_atoms,
-                                                  excluded_ligands=self.excluded_ligands,
-                                                  covalent_cutoff=self.covalent_cutoff,
-                                                  rna_nodes=rna_nodes,
-                                                  protein_contact_cutoff=self.protein_contact_cutoff,
-                                                  min_rna_contacts=self.min_rna_contacts)
+            all_interactions = interactions_by_cutoff[cutoff]
 
             for interaction_dict in all_interactions["ligands"]:
                 for rna_neigh in interaction_dict["rna_neighs"]:
@@ -508,7 +590,7 @@ class SmallMoleculeBindingTransform(AnnotationTransform):
             for interaction_dict in all_interactions["ions"]:
                 ion_id = interaction_dict["id"]
                 for rna_neigh in interaction_dict["rna_neighs"]:
-                    # In some rare cases, dssr removes a residue from the cif, in which case it can be fou
+                    # In some rare cases, dssr removes a residue from the cif, in which case it can be found
                     # in the interaction dict but not in graph...
                     if rna_neigh in g.nodes:
                         g.nodes[rna_neigh][f"binding_ion_{cutoff}A"] = ion_id

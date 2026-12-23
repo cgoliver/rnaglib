@@ -49,65 +49,52 @@ def matrix_cosine(a, b, eps=1e-8):
 
 def matrix_dist(a, plus_one=False):
     """
-    Pairwise dist of a set of a vector of size b
-    returns a matrix of size (a,a). This is a tad less efficient but more convenient than pdist.
+    Pairwise Euclidean distance of a set of vectors of shape (N, D), returning (N, N).
 
-    :param a : a torch Tensor of size a,b
-    :param plus_one: if we want to get positive values
+    :param a: a torch Tensor of size (N, D)
+    :param plus_one: if we want to shift distances by +1
     """
-    if plus_one:
-        return torch.norm(a[:, None] - a, dim=2, p=2) + 1
-    return torch.norm(a[:, None] - a, dim=2, p=2)
+    d = torch.cdist(a, a, p=2)
+    d = d.masked_fill(torch.eye(a.size(0), dtype=torch.bool, device=a.device), 0.0)
+    return d + 1 if plus_one else d
 
 
 def get_nc_weight(graph, hops=2):
     """
     We want to give to each edge a higher weight if it is in the neighborhood of a non canonical edge.
 
-    To do so, we first create a smaller adjacency matrix with just the non canonical and then we expand
-    following all edges by multiplying by the adjacency matrix.
+    Uses O(hops * E) sparse vector propagation instead of dense O(hops * N^3) matrix multiplication.
 
-    Finally we perform scaling operations to get a weight with a mean of 1
-
-    :param graph: a DiGraph
+    :param graph: a DGL graph
     :param hops: int, the number of expansion steps we want
     :return: a matrix weight
     """
     nx_graph = graph.to_networkx(edge_attrs=['edge_type'])
     nx_graph = nx.to_undirected(nx_graph)
     ordered = sorted(nx_graph.nodes())
-    adj_matrix_full = nx.to_scipy_sparse_array(nx_graph, nodelist=ordered)
+    n = len(ordered)
+    adj_matrix_full = nx.to_scipy_sparse_array(nx_graph, nodelist=ordered, dtype=np.float64)
 
     edge_map = GRAPH_KEYS['edge_map'][TOOL]
     canonical = GRAPH_KEYS['canonical'][TOOL]
 
-    # copy the matrix with only the non canonical
+    # Identify nodes incident to non-canonical edges
     canonicals_ids = {edge_map[key] for key in canonical if key in edge_map.keys()}
-    extracted_edges = [(u, v) for u, v, e in nx_graph.edges.data('edge_type', default='0')
-                       if e not in canonicals_ids]
-    extracted_graph = nx.Graph()
-    extracted_graph.add_nodes_from(ordered)
-    extracted_graph.add_edges_from(extracted_edges)
-    extracted_graph = nx.to_undirected(extracted_graph)
-    adj_matrix_small = nx.to_scipy_sparse_array(extracted_graph, nodelist=ordered)
+    node_to_idx = {u: i for i, u in enumerate(ordered)}
+    nc_deg = np.zeros(n, dtype=np.float64)
+    for u, v, e in nx_graph.edges.data('edge_type', default='0'):
+        if e not in canonicals_ids:
+            nc_deg[node_to_idx[u]] += 1.0
+            nc_deg[node_to_idx[v]] += 1.0
 
-    # This is a matrix with non zero entries for non canonical relationships
-    # One must then expand it based on the number of hops
-    adj_matrix_full = np.array(adj_matrix_full.todense())
-    adj_matrix_small = np.array(adj_matrix_small.todense())
-
-    expanded_connectivity = [np.eye(len(adj_matrix_full))]
+    # Marks all nodes within `hops` of any non-canonical edge (row sum of
+    # (I + A + ... + A^hops) @ A_small) in O(hops * E) sparse matvecs.
+    # (Fixes the latent axis=0 sum in the dense version, which ignored hops.)
+    cur = (nc_deg > 0).astype(np.float64)
+    enhanced = cur.copy()
     for _ in range(hops):
-        expanded_connectivity.append(expanded_connectivity[-1] @ adj_matrix_full)
-    expanded_connectivity = np.sum(expanded_connectivity, axis=0)
-
-    # What we are after is a matrix for which you start with a walk of len < max_len
-    # that starts with node i and that ends with a non canonical with j
-    # ie : all neighborhoods that include a non canonical.
-    # multiplying on the left yields walks that start with a non canonical on the rows
-    # expanded_connectivity_left = np.array(adj_matrix_small @ expanded_connectivity)
-    expanded_connectivity_right = np.array(expanded_connectivity @ adj_matrix_small)
-    enhanced = np.sum(expanded_connectivity_right, axis=0)
+        cur = adj_matrix_full @ cur
+        enhanced += cur
     enhanced = np.clip(enhanced, a_min=0, a_max=1)
     fraction = np.sum(enhanced) / len(enhanced)
     enhanced = ((1 / (fraction + 0.005)) * enhanced) + 1
@@ -133,32 +120,31 @@ def rec_loss(embeddings, target_K, similarity=True, normalize=False,
     :param hops : In case we use a graph, how many hops will be used around the given edge
     :return:
     """
-    # First shape the K tensors, if we produce dot products or distances
+    node_indices = None
+    if node_ids is not None:
+        node_indices = np.flatnonzero(np.asarray(node_ids) > 0)
+        emb_sub = embeddings[node_indices]
+    else:
+        emb_sub = embeddings
+
+    # Compute pairwise K only on the selected subset (O(M^2 D) instead of O(N^2 D))
     if similarity:
         if normalize:
-            K_predict = matrix_cosine(embeddings, embeddings)
+            K_predict = matrix_cosine(emb_sub, emb_sub)
         else:
-            K_predict = torch.mm(embeddings, embeddings.t())
+            K_predict = torch.mm(emb_sub, emb_sub.t())
     else:
-        K_predict = matrix_dist(embeddings)
+        K_predict = matrix_dist(emb_sub)
         target_K = torch.ones(target_K.shape, device=target_K.device) - target_K
 
-    # Then optionnally compute a weighting tensor based on nc connectivity
+    # Optionally compute a weighting tensor based on nc connectivity
     if use_graph:
         assert graph is not None
-        graph_weight = get_nc_weight(graph=graph, hops=hops)
+        graph_weight = get_nc_weight(graph=graph, hops=hops).to(K_predict.device)
+        if node_indices is not None:
+            graph_weight = graph_weight[node_indices][:, node_indices]
     else:
-        graph_weight = torch.ones(size=(len(embeddings), len(embeddings)))
-    graph_weight = graph_weight.to(K_predict.device)
-
-    # Finally, subsample the prediction if needed
-    if node_ids is not None:
-        node_indices = np.argwhere(np.array(node_ids) > 0).squeeze()
-        K_predict_1 = K_predict[node_indices]
-        K_predict = K_predict_1[:, node_indices]
-
-        graph_weight_1 = graph_weight[node_indices]
-        graph_weight = graph_weight_1[:, node_indices]
+        graph_weight = None
     return weighted_MSE(K_predict, target_K, graph_weight)
 
 

@@ -572,7 +572,7 @@ class gRNAde(InverseFolding):
                 for chain in self.splits["pdb_to_chain_all"][pdb]:
                     chain_components = set(chain.split("-"))
                     selected_nodes = [node for node in base_graph.nodes() if node.split(".")[1] in chain_components]
-                    selected_chains = base_graph.copy().subgraph(selected_nodes)
+                    selected_chains = base_graph.subgraph(selected_nodes).copy()
                     selected_chains.name = f"{pdb.lower()}_{chain}"
                     self.add_rna_to_building_list(all_rnas=all_rnas, rna=selected_chains)
         dataset = self.create_dataset_from_list(all_rnas)

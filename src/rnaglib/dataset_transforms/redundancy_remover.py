@@ -30,13 +30,16 @@ class RedundancyRemover(DSTransform):
         adjacency_matrix = (dataset.distances[self.distance_name] <= 1 - self.threshold).astype(int)
         n_components, labels = connected_components(adjacency_matrix)
 
-        neighbors = []
-        for i in range(n_components):
-            neighborhood = np.where(labels == i)[0].tolist()
-            neighbors.append(neighborhood)
+        neighbors = [[] for _ in range(n_components)]
+        for idx, comp_id in enumerate(labels.tolist()):
+            neighbors[comp_id].append(idx)
 
         final_list_ids = []
         for neighborhood in neighbors:
+            # Singletons need no resolution comparison — skip loading JSON from disk
+            if len(neighborhood) == 1:
+                final_list_ids.append(neighborhood[0])
+                continue
             highest_resolution = 100
             highest_resolution_idx = neighborhood[0]
             for rna_idx in neighborhood:

@@ -2,11 +2,24 @@
 
 from typing import Dict, Union, List, TYPE_CHECKING, Literal
 
+import numpy as np
 import torch
 import networkx as nx
 
 from rnaglib.config import NODE_FEATURE_MAP, EDGE_FEATURE_MAP
 from rnaglib.transforms import Transform
+
+_MISSING = object()
+
+
+def _supports_fast_encode_nodes(enc) -> bool:
+    """Return True if ``enc`` provides ``encode_nodes`` matching its ``encode`` implementation."""
+    cls = type(enc)
+    if not callable(getattr(cls, "encode_nodes", None)):
+        return False
+    defining_encode = next((c for c in cls.__mro__ if "encode" in c.__dict__), None)
+    defining_batch = next((c for c in cls.__mro__ if "encode_nodes" in c.__dict__), None)
+    return defining_encode is defining_batch
 
 
 class FeaturesComputer(Transform):
@@ -172,28 +185,53 @@ class FeaturesComputer(Transform):
     @staticmethod
     def encode_nodes(g: nx.Graph, node_parser):
         """
-        Simply apply the node encoding functions in node_parser to each node in the graph
-        Then use torch.cat over the result to get a tensor for each node in the graph.
+        Apply the node encoding functions in ``node_parser`` to each node in the graph.
+
+        When all encoders provide ``encode_nodes`` (e.g. OneHotEncoder, BoolEncoder,
+        FloatEncoder, ListEncoder), allocates a single contiguous float32 buffer and
+        delegates each column slice to the encoder, eliminating O(N * F) tiny PyTorch
+        tensor allocations and per-node ``torch.cat`` calls.
 
         :param g: a nx graph
         :param node_parser: dictionary of the form {feature_name : encoder}
         :return: A dict that maps nodes to encodings
         """
-
-        node_encodings = {}
         if len(node_parser) == 0:
             return None
 
-        for node, attrs in g.nodes.data():
-            all_node_feature_encoding = list()
-            for i, (feature, feature_encoder) in enumerate(node_parser.items()):
-                try:
-                    node_feature = attrs[feature]
-                    node_feature_encoding = feature_encoder.encode(node_feature)
-                except KeyError:
-                    node_feature_encoding = feature_encoder.encode_default()
-                all_node_feature_encoding.append(node_feature_encoding)
-            node_encodings[node] = torch.cat(all_node_feature_encoding)
+        nodes_data = list(g.nodes.data())
+        n_nodes = len(nodes_data)
+        if n_nodes == 0:
+            return {}
+
+        parser_items = list(node_parser.items())
+        if all(_supports_fast_encode_nodes(enc) for _, enc in parser_items):
+            total_dim = sum(enc.encoding_dim for _, enc in parser_items)
+            buf = np.zeros((n_nodes, total_dim), dtype=np.float32)
+            col = 0
+            for feat, enc in parser_items:
+                width = enc.encoding_dim
+                enc.encode_nodes(nodes_data, feat, out=buf[:, col : col + width])
+                col += width
+            tensor = torch.from_numpy(buf)
+            return dict(zip((n for n, _ in nodes_data), tensor.unbind(0)))
+
+        # General fallback (e.g. NucleotideEncoder, IntMappingEncoder, MultiLabelOneHotEncoder, custom encoders)
+        node_encodings = {}
+        if len(parser_items) == 1:
+            feature, feature_encoder = parser_items[0]
+            for node, attrs in nodes_data:
+                val = attrs.get(feature, _MISSING)
+                node_encodings[node] = (
+                    feature_encoder.encode_default() if val is _MISSING else feature_encoder.encode(val)
+                )
+        else:
+            for node, attrs in nodes_data:
+                all_node_feature_encoding = [
+                    enc.encode_default() if (val := attrs.get(feat, _MISSING)) is _MISSING else enc.encode(val)
+                    for feat, enc in parser_items
+                ]
+                node_encodings[node] = torch.cat(all_node_feature_encoding)
         return node_encodings
 
     def build_feature_parser(

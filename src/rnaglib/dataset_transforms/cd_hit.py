@@ -1,7 +1,6 @@
-import itertools
 from collections import defaultdict
 import numpy as np
-from tqdm import tqdm
+from scipy.sparse import csr_matrix
 
 from rnaglib.algorithms import get_sequences
 from rnaglib.dataset_transforms import DistanceComputer
@@ -48,22 +47,35 @@ class CDHitComputer(DistanceComputer):
             idx_to_clusters[int(idx)].add(cluster_id)
         idxs = sorted(idxs)
 
-        # Compute an RNA-level pairwise distance by the clusters its chunks belong to
-        def tanimoto(set_1, set_2):
-            return len(set_1 & set_2) / len(set_1 | set_2)
+        # Compute RNA-level pairwise Tanimoto (Jaccard) similarity:
+        #   sim[i, j] = |S_i ∩ S_j| / |S_i ∪ S_j| = |S_i ∩ S_j| / (|S_i| + |S_j| - |S_i ∩ S_j|)
+        # Represent each RNA's cluster set S_i as a row in a binary sparse incidence matrix
+        # M of shape (n_rnas, n_clusters) where M[i, c] = 1 iff RNA i belongs to cluster c.
+        # Then (M @ M.T)[i, j] = |S_i ∩ S_j| and deg[i] = M.sum(axis=1)[i] = |S_i|.
+        n_rnas = len(idxs)
+        cluster_to_col = {}
+        rows, cols = [], []
+        for row_idx, rna_idx in enumerate(idxs):
+            for cid in idx_to_clusters[rna_idx]:
+                col = cluster_to_col.get(cid)
+                if col is None:
+                    col = len(cluster_to_col)
+                    cluster_to_col[cid] = col
+                rows.append(row_idx)
+                cols.append(col)
 
-        def custom_tanimoto(set_1, set_2):
-            return len(set_1 & set_2) / min(len(set_1), len(set_2))
-
-        todo = list(itertools.combinations(idxs, 2))
-        sims = [
-            tanimoto(idx_to_clusters[rna_1], idx_to_clusters[rna_2])
-            for rna_1, rna_2 in tqdm(todo, desc="CD-Hit", total=len(todo))
-        ]
-        sim_mat = np.zeros((len(idxs), len(idxs)))
-        sim_mat[np.triu_indices(len(idxs), 1)] = sims
-        sim_mat += sim_mat.T
-        np.fill_diagonal(sim_mat, 1)
+        if n_rnas > 0 and cluster_to_col:
+            M = csr_matrix(
+                (np.ones(len(rows), dtype=np.float64), (rows, cols)),
+                shape=(n_rnas, len(cluster_to_col)),
+            )
+            inter = (M @ M.T).toarray()                  # |S_i ∩ S_j|
+            deg = np.asarray(M.sum(axis=1)).ravel()      # |S_i|
+            denom = deg[:, None] + deg[None, :] - inter  # |S_i ∪ S_j|
+            sim_mat = np.divide(inter, denom, out=np.zeros_like(inter), where=denom > 0)
+            np.fill_diagonal(sim_mat, 1.0)
+        else:
+            sim_mat = np.eye(n_rnas, dtype=np.float64)
 
         keep_dataset_names = [dataset.all_rnas.inv[i] for i in idxs] if len(idxs) != len(dataset) \
             else list(dataset.all_rnas)

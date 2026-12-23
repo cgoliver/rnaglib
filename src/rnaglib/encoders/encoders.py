@@ -1,6 +1,9 @@
 """Functions to build feature map for each feature type."""
 
+import numpy as np
 import torch
+
+_MISSING = object()
 
 
 class OneHotEncoder:
@@ -39,6 +42,24 @@ class OneHotEncoder:
         x = torch.zeros(self.num_values)
         return x
 
+    @property
+    def encoding_dim(self):
+        return self.num_values
+
+    def encode_nodes(self, nodes_data, feature, out=None):
+        """Batch-encode ``feature`` across ``nodes_data`` into a float32 buffer."""
+        return_tensor = out is None
+        if return_tensor:
+            out = np.zeros((len(nodes_data), self.num_values), dtype=np.float32)
+        mapping = self.mapping
+        for idx, (_, attrs) in enumerate(nodes_data):
+            val = attrs.get(feature, _MISSING)
+            if val is not _MISSING:
+                ind = mapping.get(val)
+                if ind is not None:
+                    out[idx, ind] = 1.0
+        return torch.from_numpy(out) if return_tensor else out
+
     def decode(self, one_hot):
         try:
             decoded = self.reverse_mapping[torch.where(one_hot)[0].item()]
@@ -48,6 +69,9 @@ class OneHotEncoder:
 
 
 class MultiLabelOneHotEncoder(OneHotEncoder):
+    # Returns a 2D (1, num_values) tensor per node, so opt out of 1D buffer batching.
+    encode_nodes = None
+
     def __init__(self, mapping, num_values=None):
         super(MultiLabelOneHotEncoder, self).__init__(mapping, num_values)
 
@@ -129,6 +153,8 @@ class IntEncoder:
 
 
 class FloatEncoder:
+    encoding_dim = 1
+
     def __init__(self, default_value=0):
         """Utility class to encode floats
 
@@ -149,17 +175,57 @@ class FloatEncoder:
     def encode_default(self):
         return torch.tensor([self.default_value], dtype=torch.float)
 
+    def encode_nodes(self, nodes_data, feature, out=None):
+        """Batch-encode ``feature`` across ``nodes_data`` into a float32 buffer."""
+        return_tensor = out is None
+        if return_tensor:
+            out = np.zeros((len(nodes_data), 1), dtype=np.float32)
+        default_f = float(self.default_value)
+        col = out[:, 0]
+        if default_f != 0.0:
+            col[:] = default_f
+        for idx, (_, attrs) in enumerate(nodes_data):
+            val = attrs.get(feature, _MISSING)
+            if val is _MISSING or val is None:
+                continue
+            if isinstance(val, (int, float, np.number)):
+                col[idx] = float(val)
+            elif not isinstance(val, str):
+                try:
+                    col[idx] = float(val)
+                except (ValueError, TypeError):
+                    col[idx] = default_f
+        return torch.from_numpy(out) if return_tensor else out
+
     def decode(self, value):
         return value.item()
 
 
 class BoolEncoder:
+    encoding_dim = 1
+
     def __init__(self, default_value=False):
         """To encode bools. A possible encoding is to have no value in which case it defaults to False.
 
         :param default_value: To switch the default behavior. This is not recommended because not aligned with the data
         """
         self.default_value = default_value
+
+    @staticmethod
+    def _to_bool(value) -> bool:
+        """Convert arbitrary non-None feature values to bool (non-zero / truthy -> True)."""
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return value != 0
+        if isinstance(value, (dict, list, tuple, set)):
+            # Containers cannot be cast to float; treat as True without raising
+            return True
+        try:
+            # Handles str, NumPy scalars (np.bool_, np.int64, np.float32), and 0-d torch.Tensor
+            return float(value) != 0
+        except (ValueError, TypeError):
+            return True
 
     def encode(self, value):
         """Assign encoding of `value` according to known possible values.
@@ -168,22 +234,28 @@ class BoolEncoder:
         """
         if value is None:
             return self.encode_default()
-
-        # Sometimes we encode other stuff as booleans. Then if it's here and not 0 return True, else False
-        if not isinstance(value, bool):
-            try:
-                # Convert to float and check if it's 0
-                numeric_value = float(value)
-                value = numeric_value != 0
-            except (ValueError, TypeError):
-                # If we can't convert to float, treat as True
-                value = True
-
-        return torch.tensor([value], dtype=torch.float)
+        return torch.tensor([self._to_bool(value)], dtype=torch.float)
 
     def encode_default(self):
         x = torch.tensor([self.default_value], dtype=torch.float)
         return x
+
+    def encode_nodes(self, nodes_data, feature, out=None):
+        """Batch-encode ``feature`` across ``nodes_data`` into a float32 buffer."""
+        return_tensor = out is None
+        if return_tensor:
+            out = np.zeros((len(nodes_data), 1), dtype=np.float32)
+        default_f = 1.0 if self.default_value else 0.0
+        col = out[:, 0]
+        if default_f != 0.0:
+            col[:] = default_f
+        to_bool = self._to_bool
+        for idx, (_, attrs) in enumerate(nodes_data):
+            val = attrs.get(feature, _MISSING)
+            if val is _MISSING or val is None:
+                continue
+            col[idx] = 1.0 if to_bool(val) else 0.0
+        return torch.from_numpy(out) if return_tensor else out
 
     def decode(self, value):
         return value.item()
@@ -195,15 +267,20 @@ class ListEncoder:
 
         :param list_length: We need the lists to be fixed length
         """
+        self.list_length = list_length
         size = [list_length]
         self.default_value = torch.zeros(size=size, dtype=torch.float)
+
+    @property
+    def encoding_dim(self):
+        return self.default_value.shape[0]
 
     def encode(self, value):
         """Assign encoding of `value` according to known possible values.
 
         :param value: The value to encode. If missing the default value (A list of zeros) is produced.
         """
-        if value is None or any([val is None for val in value]):
+        if value is None or (isinstance(value, (list, tuple)) and None in value):
             return self.encode_default()
         try:
             x = torch.tensor(value, dtype=torch.float)
@@ -212,7 +289,28 @@ class ListEncoder:
         return x
 
     def encode_default(self):
-        return self.default_value
+        return self.default_value.clone()
+
+    def encode_nodes(self, nodes_data, feature, out=None):
+        """Batch-encode ``feature`` across ``nodes_data`` into a float32 buffer."""
+        width = self.encoding_dim
+        return_tensor = out is None
+        if return_tensor:
+            out = np.zeros((len(nodes_data), width), dtype=np.float32)
+        for idx, (_, attrs) in enumerate(nodes_data):
+            val = attrs.get(feature, _MISSING)
+            if val is _MISSING or val is None:
+                continue
+            if (isinstance(val, (list, tuple)) and None in val) or (
+                isinstance(val, np.ndarray) and val.dtype == object and any(v is None for v in val)
+            ):
+                continue
+            try:
+                if len(val) == width:
+                    out[idx] = val
+            except (ValueError, TypeError):
+                pass
+        return torch.from_numpy(out) if return_tensor else out
 
     def decode(self, value):
         return value.item()

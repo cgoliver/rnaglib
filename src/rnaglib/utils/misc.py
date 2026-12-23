@@ -60,20 +60,23 @@ def cif_remove_residues(
     """
     # Load the mmCIF file
     cif_model = gemmi.read_structure(str(cif_path))
+    keep_set = set(keep_residues) if keep_residues is not None else set()
+    keep_chains = {c for c, _ in keep_set}
 
-    # Iterate through models and chains
+    # Iterate through models and chains (O(1) set lookup + whole-chain skip)
     for model in cif_model:
         empty_chains = []
         for chain in model:
+            ch_name = chain.name
+            if ch_name not in keep_chains:
+                empty_chains.append(ch_name)
+                continue
             for i in range(len(chain) - 1, -1, -1):
-                res = chain[i]
-                if (chain.name, int(res.seqid.num)) not in keep_residues:
+                if (ch_name, int(chain[i].seqid.num)) not in keep_set:
                     del chain[i]
-            # Mark chain for removal if it's empty
             if len(chain) == 0:
-                empty_chains.append(chain.name)
+                empty_chains.append(ch_name)
 
-        # Remove empty chains
         for chain_name in empty_chains:
             model.remove_chain(chain_name)
     # Save the modified structure to a new mmCIF or PDB file

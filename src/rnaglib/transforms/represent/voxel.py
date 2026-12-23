@@ -4,7 +4,6 @@ import sys
 import copy
 import networkx as nx
 import numpy as np
-from sklearn.gaussian_process.kernels import RBF
 import torch
 
 from .representation import Representation
@@ -34,47 +33,32 @@ def get_bins(coords, spacing, padding, xyz_min=None, xyz_max=None):
 
 
 def just_one(coord, xi, yi, zi, sigma, feature, total_grid, use_multiprocessing=False):
-    """
-
-    :param coord: x,y,z
-    :param grid:
-    :param sigma:
-    :return:
-    """
-    #  Find subgrid
-    nx, ny, nz = xi.size, yi.size, zi.size
+    """Evaluate a separable 3D Gaussian kernel around ``coord`` onto the local subgrid."""
+    nx_len, ny_len, nz_len = xi.size, yi.size, zi.size
 
     bound = int(4 * sigma)
-    x, y, z = coord
-    binx = np.digitize(x, xi)
-    biny = np.digitize(y, yi)
-    binz = np.digitize(z, zi)
-    min_bounds_x, max_bounds_x = max(0, binx - bound), min(nx, binx + bound)
-    min_bounds_y, max_bounds_y = max(0, biny - bound), min(ny, biny + bound)
-    min_bounds_z, max_bounds_z = max(0, binz - bound), min(nz, binz + bound)
+    x, y, z = float(coord[0]), float(coord[1]), float(coord[2])
+    binx = int(np.searchsorted(xi, x, side="right"))
+    biny = int(np.searchsorted(yi, y, side="right"))
+    binz = int(np.searchsorted(zi, z, side="right"))
+    min_bounds_x, max_bounds_x = max(0, binx - bound), min(nx_len, binx + bound)
+    min_bounds_y, max_bounds_y = max(0, biny - bound), min(ny_len, biny + bound)
+    min_bounds_z, max_bounds_z = max(0, binz - bound), min(nz_len, binz + bound)
 
-    X, Y, Z = np.meshgrid(xi[min_bounds_x: max_bounds_x],
-                          yi[min_bounds_y: max_bounds_y],
-                          zi[min_bounds_z:max_bounds_z],
-                          indexing='ij')
-    X, Y, Z = X.flatten(), Y.flatten(), Z.flatten()
-
-    #  Compute RBF
-    rbf = RBF(sigma)
-    subgrid = rbf(coord, np.c_[X, Y, Z])
-    subgrid = subgrid.reshape((max_bounds_x - min_bounds_x,
-                               max_bounds_y - min_bounds_y,
-                               max_bounds_z - min_bounds_z))
+    # Separable 3D RBF: exp(-||p - c||^2 / (2 * sigma^2)) = gx(x) * gy(y) * gz(z)
+    inv_2s2 = -0.5 / (sigma * sigma)
+    gx = np.exp((xi[min_bounds_x:max_bounds_x] - x) ** 2 * inv_2s2)
+    gy = np.exp((yi[min_bounds_y:max_bounds_y] - y) ** 2 * inv_2s2)
+    gz = np.exp((zi[min_bounds_z:max_bounds_z] - z) ** 2 * inv_2s2)
+    subgrid = (gx[:, None, None] * gy[None, :, None]) * gz[None, None, :]
 
     # Broadcast the feature throughout the local grid.
-    subgrid = subgrid[None, ...]
-    feature = feature[:, None, None, None]
-    subgrid_feature = subgrid * feature
+    subgrid_feature = feature[:, None, None, None] * subgrid[None, ...]
 
-    #  Add on the first grid
+    # Add on the first grid
     if not use_multiprocessing:
-        total_grid[:, min_bounds_x: max_bounds_x, min_bounds_y: max_bounds_y,
-        min_bounds_z:max_bounds_z] += subgrid_feature
+        total_grid[:, min_bounds_x:max_bounds_x, min_bounds_y:max_bounds_y,
+                   min_bounds_z:max_bounds_z] += subgrid_feature
     else:
         return min_bounds_x, max_bounds_x, min_bounds_y, max_bounds_y, min_bounds_z, max_bounds_z, subgrid_feature
 
@@ -92,27 +76,46 @@ def gaussian_blur(coords, xi, yi, zi, features=None, sigma=1., use_multiprocessi
     :return:
     """
 
-    nx, ny, nz = xi.size, yi.size, zi.size
-    features = np.ones((len(coords), 1)) if features is None else features
+    nx_len, ny_len, nz_len = xi.size, yi.size, zi.size
+    features = np.ones((len(coords), 1)) if features is None else np.asarray(features)
+    coords = np.asarray(coords, dtype=np.float64).reshape(-1, 3)
     feature_len = features.shape[1]
-    total_grid = np.zeros(shape=(feature_len, nx, ny, nz))
+    total_grid = np.zeros(shape=(feature_len, nx_len, ny_len, nz_len))
+
+    valid_mask = ~np.isnan(coords).any(axis=1)
+    valid_coords = coords[valid_mask]
+    valid_features = features[valid_mask]
 
     if use_multiprocessing:
         import multiprocessing
         args = [
-            (coord, xi, yi, zi, sigma, features[i], None, True)
-            for i, coord in enumerate(coords)
-            if not np.isnan(coord).any()
+            (valid_coords[i], xi, yi, zi, sigma, valid_features[i], None, True)
+            for i in range(len(valid_coords))
         ]
-        pool = multiprocessing.Pool()
-        grids_to_add = pool.starmap(just_one, args)
+        with multiprocessing.Pool() as pool:
+            grids_to_add = pool.starmap(just_one, args)
         for min_bounds_x, max_bounds_x, min_bounds_y, max_bounds_y, min_bounds_z, max_bounds_z, subgrid in grids_to_add:
-            total_grid[:, min_bounds_x: max_bounds_x, min_bounds_y: max_bounds_y, min_bounds_z:max_bounds_z] += subgrid
+            total_grid[:, min_bounds_x:max_bounds_x, min_bounds_y:max_bounds_y, min_bounds_z:max_bounds_z] += subgrid
     else:
-        for i, coord in enumerate(coords):
-            if np.isnan(coord).any():
+        bound = int(4 * sigma)
+        inv_2s2 = -0.5 / (sigma * sigma)
+        # Vectorized bin lookup once for all valid points
+        bins_x = np.searchsorted(xi, valid_coords[:, 0], side="right")
+        bins_y = np.searchsorted(yi, valid_coords[:, 1], side="right")
+        bins_z = np.searchsorted(zi, valid_coords[:, 2], side="right")
+        for i in range(len(valid_coords)):
+            x, y, z = valid_coords[i]
+            bx, by, bz = int(bins_x[i]), int(bins_y[i]), int(bins_z[i])
+            x0, x1 = max(0, bx - bound), min(nx_len, bx + bound)
+            y0, y1 = max(0, by - bound), min(ny_len, by + bound)
+            z0, z1 = max(0, bz - bound), min(nz_len, bz + bound)
+            if x0 >= x1 or y0 >= y1 or z0 >= z1:
                 continue
-            just_one(coord, feature=features[i], xi=xi, yi=yi, zi=zi, sigma=sigma, total_grid=total_grid)
+            gx = np.exp((xi[x0:x1] - x) ** 2 * inv_2s2)
+            gy = np.exp((yi[y0:y1] - y) ** 2 * inv_2s2)
+            gz = np.exp((zi[z0:z1] - z) ** 2 * inv_2s2)
+            subgrid = (gx[:, None, None] * gy[None, :, None]) * gz[None, None, :]
+            total_grid[:, x0:x1, y0:y1, z0:z1] += valid_features[i][:, None, None, None] * subgrid[None, ...]
     return total_grid
 
 

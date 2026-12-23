@@ -218,14 +218,19 @@ def get_ged_hashtable(
     :return: The ged value
     """
 
-    try:
-        return GED_table[h_G][h_H]
-    except:
-        pass
-    try:
-        return GED_table[h_H][h_G]
-    except:
-        pass
+    if h_G == h_H:
+        return 1.0 if similarity else 0.0
+
+    row_g = GED_table.get(h_G)
+    if row_g is not None:
+        cached = row_g.get(h_H)
+        if cached is not None:
+            return cached
+    row_h = GED_table.get(h_H)
+    if row_h is not None:
+        cached = row_h.get(h_G)
+        if cached is not None:
+            return cached
 
     G = graphlet_table[h_G]["graph"]
     H = graphlet_table[h_H]["graph"]
@@ -233,17 +238,16 @@ def get_ged_hashtable(
     distance = ged(G, H, timeout=timeout)
 
     if similarity:
-        similarity = np.exp(-beta * distance)
-        GED_table[h_G][h_H] = similarity
-        return similarity
-
+        val = float(np.exp(-beta * distance))
     elif normed:
-        # d /= (max(sub_matrix) +  max(indel_vector) * (max_edges - 1))
-        distance = 1 - np.exp(-beta * distance)
+        val = float(1.0 - np.exp(-beta * distance))
+    else:
+        val = float(distance)
 
-    # estimated_value=[0, d])
-    GED_table[h_G][h_H] = distance
-    return distance
+    # Store symmetrically so reversed lookups (h_H, h_G) hit in O(1) with zero exceptions
+    GED_table.setdefault(h_G, {})[h_H] = val
+    GED_table.setdefault(h_H, {})[h_G] = val
+    return val
 
 
 '''

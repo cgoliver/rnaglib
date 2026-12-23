@@ -258,7 +258,7 @@ class Task:
         self.val_dataset = self.dataset.subset(self.val_ind)
         self.test_dataset = self.dataset.subset(self.test_ind)
 
-    def get_split_datasets(self, recompute=True):
+    def get_split_datasets(self, recompute=False):
         # If datasets were not already computed or if we want to recompute them to account
         # for changes in the global dataset
         if recompute or "train_dataset" not in self.__dict__:
@@ -273,6 +273,25 @@ class Task:
         """
         self.set_datasets(recompute=recompute)
 
+        cached_datasets = [
+            ds for ds in (self.train_dataset, self.val_dataset, self.test_dataset)
+            if getattr(ds, "cache_representations", False)
+        ]
+        if cached_datasets:
+            for ds in cached_datasets:
+                if hasattr(ds, "_validate_cacheable_transforms"):
+                    ds._validate_cacheable_transforms()
+            if dataloader_kwargs.get("num_workers", 0) > 0:
+                import warnings
+                warnings.warn(
+                    "Using dataset.cache_representations=True with num_workers > 0 is typically much slower "
+                    "than num_workers=0 (due to per-worker cache duplication and IPC pickling of cached items, "
+                    "including raw nx.Graph objects) and multiplies cache RAM by num_workers. "
+                    "Prefer num_workers=0 when caching representations.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+
         # If no collater is provided we need one
         if "collate_fn" not in dataloader_kwargs:
             collater = Collater(self.train_dataset)
@@ -280,9 +299,10 @@ class Task:
 
         # Now build the loaders
         self.train_dataloader = DataLoader(dataset=self.train_dataset, **dataloader_kwargs)
-        dataloader_kwargs["shuffle"] = False
-        self.val_dataloader = DataLoader(dataset=self.val_dataset, **dataloader_kwargs)
-        self.test_dataloader = DataLoader(dataset=self.test_dataset, **dataloader_kwargs)
+        val_kwargs = dict(dataloader_kwargs)
+        val_kwargs["shuffle"] = False
+        self.val_dataloader = DataLoader(dataset=self.val_dataset, **val_kwargs)
+        self.test_dataloader = DataLoader(dataset=self.test_dataset, **val_kwargs)
 
     def get_split_loaders(self, recompute=False, **dataloader_kwargs):
         # If dataloaders were not already precomputed or if we want to recompute them to account
@@ -330,7 +350,14 @@ class Task:
         """
         if not os.path.exists(self.dataset_path) or not os.listdir(self.dataset_path) or self.recompute:
             print(">>> Saving dataset.")
-            self.dataset.save(self.dataset_path, recompute=self.recompute)
+            # When not in_memory and dataset already lives in self.dataset_path, skip re-reading
+            # and overwriting identical JSON files (save() still writes distances.npz & bidict.json).
+            same_dir = (
+                not self.in_memory
+                and getattr(self.dataset, "dataset_path", None) is not None
+                and Path(self.dataset.dataset_path).resolve() == Path(self.dataset_path).resolve()
+            )
+            self.dataset.save(self.dataset_path, recompute=(self.recompute and not same_dir))
         if hasattr(self, "train_ind"):
             with open(Path(self.root) / "train_idx.txt", "w") as idx:
                 [idx.write(str(ind) + "\n") for ind in self.train_ind]
@@ -350,26 +377,37 @@ class Task:
 
     def to_csv(self, path: Union[str, os.PathLike]):
         """ Write a single CSV with all task data."""
-        rows = []
+        import csv
+
+        train_set = set(self.train_ind)
+        val_set = set(self.val_ind)
+        test_set = set(self.test_ind)
         graph_level = self.metadata['graph_level']
-        for i, rna in enumerate(self.dataset):
-            if i in self.train_ind:
-                split = "train"
-            elif i in self.val_ind:
-                split = "val"
-            elif i in self.test_ind:
-                split = "test"
-            else:
-                raise IndexError
+        target_var = self.target_var
+        row_idx = 0
+        with open(path, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["", "residue", "split", "target"])
+            for i, rna in enumerate(self.dataset):
+                if i in train_set:
+                    split = "train"
+                elif i in val_set:
+                    split = "val"
+                elif i in test_set:
+                    split = "test"
+                else:
+                    raise IndexError
 
-            if graph_level:
-                target = rna['rna'].graph[self.target_var]
-            for node in rna['rna']:
-                if not graph_level:
-                    target = rna['rna'].nodes[node][self.target_var]
-                rows.append({"residue": node, "split": split, "target": target})
-
-        pd.DataFrame(rows).to_csv(path)
+                g = rna['rna']
+                if graph_level:
+                    target = g.graph[target_var]
+                    for node in g:
+                        writer.writerow([row_idx, node, split, target])
+                        row_idx += 1
+                else:
+                    for node, attrs in g.nodes.data():
+                        writer.writerow([row_idx, node, split, attrs[target_var]])
+                        row_idx += 1
 
     def add_representation(self, representation: Representation):
         self.dataset.add_representation(representation)

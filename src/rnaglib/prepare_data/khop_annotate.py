@@ -18,7 +18,15 @@ from rnaglib.utils import load_json
 from rnaglib.config import GRAPH_KEYS, TOOL
 
 
-def node_2_unordered_rings(G, node, depth=5, hasher=None, hash_table=None):
+_WORKER_VALID_HASHES = None
+
+
+def _init_annotate_worker(valid_hashes):
+    global _WORKER_VALID_HASHES
+    _WORKER_VALID_HASHES = valid_hashes
+
+
+def node_2_unordered_rings(G, node, depth=5, hasher=None, hash_table=None, precomputed_hashes=None):
     """
     Return rings centered at `node` up to depth `depth`.
 
@@ -30,10 +38,11 @@ def node_2_unordered_rings(G, node, depth=5, hasher=None, hash_table=None):
     :param node: A node from G
     :param depth: The depth or number of hops starting from node to include in the ring annotation
     :param hasher: A hasher object to use for encoding the graphlets
-    :param hash_table: A hash table to fill with the annotations
+    :param hash_table: A hash table to validate annotations
+    :param precomputed_hashes: Optional dict mapping node -> 1-hop graphlet hash
 
-    :return: {'node_annots': list, 'edge_annots': list, 'graphlet_annots': list} each of the list is of length depth
-    and contains lists of the nodes in the ring at each depth.
+    :return: {'node': list, 'edge': list, 'graphlet': list} each of length depth + 1
+    containing the entries at each hop.
 
     >>> import networkx as nx
     >>> G = nx.Graph()
@@ -45,75 +54,77 @@ def node_2_unordered_rings(G, node, depth=5, hasher=None, hash_table=None):
     >>> rings['edge']
     [[None], ['A', 'B'], ['C', 'A']]
     """
-    do_hash = not hasher is None
+    do_hash = hasher is not None
+    bp_key = GRAPH_KEYS['bp_type'][TOOL]
 
     if do_hash:
-        g_hash = hasher.hash(extract_graphlet(G, node))
-        assert g_hash in hash_table
+        g_hash = precomputed_hashes[node] if precomputed_hashes is not None else hasher.hash(extract_graphlet(G, node))
+        if hash_table is not None:
+            assert g_hash in hash_table
         graphlet_rings = [[g_hash]]
     else:
         graphlet_rings = [[extract_graphlet(G, node)]]
 
     node_rings = [[node]]
     edge_rings = [[None]]
-    visited = set()
-    visited.add(node)
+    visited = {node}
     visited_edges = set()
     for k in range(depth):
         ring_k = []
         edge_ring_k = []
         ring_k_graphlet = []
-        for node in node_rings[k]:
-            children = []
-            e_labels = []
-            children_graphlet = []
-            for nei in G.neighbors(node):
+        for cur in node_rings[k]:
+            for nei in G.neighbors(cur):
                 if nei not in visited:
                     visited.add(nei)
-                    children.append(nei)
-                # check if we've seen this edge.
-                e_set = frozenset([node, nei])
+                    ring_k.append(nei)
+                e_set = frozenset((cur, nei))
                 if e_set not in visited_edges:
                     if do_hash:
-                        nei_h = hasher.hash(extract_graphlet(G, nei))
-                        assert nei_h in hash_table
-                        children_graphlet.append(nei_h)
-                    else:
-                        children_graphlet.append(extract_graphlet(G, nei))
-                    e_labels.append(G[node][nei][GRAPH_KEYS['bp_type'][TOOL]])
+                        nei_h = (
+                            precomputed_hashes[nei]
+                            if precomputed_hashes is not None
+                            else hasher.hash(extract_graphlet(G, nei))
+                        )
+                        if hash_table is not None:
+                            assert nei_h in hash_table
+                        ring_k_graphlet.append(nei_h)
+                    edge_ring_k.append(G[cur][nei][bp_key])
                     visited_edges.add(e_set)
-            ring_k.extend(children)
-            edge_ring_k.extend(e_labels)
-            if do_hash:
-                ring_k_graphlet.extend(children_graphlet)
         node_rings.append(ring_k)
         edge_rings.append(edge_ring_k)
         graphlet_rings.append(ring_k_graphlet)
-    # uncomment to draw root node
-    # from tools.drawing import rna_draw
-    # rna_draw(G, node_colors=['blue' if n == v else 'grey' for n in G.nodes()], show=True)
     return {'node': node_rings, 'edge': edge_rings, 'graphlet': graphlet_rings}
 
 
 def build_ring_tree_from_graph(graph, depth=5, hasher=None, hash_table=None):
     """
     This function mostly loops over nodes and calls the annotation function.
-    It then puts the annotated data into the graph.
+    Precomputes each node's 1-hop graphlet hash ONCE per graph instead of 20-100x.
 
     :param graph: nx graph
     :param depth: The depth or number of hops starting from node to include in the ring annotation
     :param hasher: A hasher object to use for encoding the graphlets
-    :param hash_table: A hash table to fill with the annotations
-
+    :param hash_table: A hash table (or set of valid hashes) to validate annotations
     :return: dict (ring_level: node: ring)
     """
+    precomputed_hashes = None
+    if hasher is not None:
+        precomputed_hashes = {n: hasher.hash(extract_graphlet(graph, n)) for n in graph.nodes()}
+        if hash_table is not None:
+            for h in precomputed_hashes.values():
+                assert h in hash_table
+
     dict_ring = defaultdict(dict)
     for node in sorted(graph.nodes()):
-        rings = node_2_unordered_rings(graph,
-                                       node,
-                                       depth=depth,
-                                       hasher=hasher,
-                                       hash_table=hash_table)
+        rings = node_2_unordered_rings(
+            graph,
+            node,
+            depth=depth,
+            hasher=hasher,
+            hash_table=None,  # already validated once above when precomputed_hashes is set
+            precomputed_hashes=precomputed_hashes,
+        )
         dict_ring['node'][node] = rings['node']
         dict_ring['edge'][node] = rings['edge']
         dict_ring['graphlet'][node] = rings['graphlet']
@@ -121,22 +132,18 @@ def build_ring_tree_from_graph(graph, depth=5, hasher=None, hash_table=None):
 
 
 def annotate_one(args):
-    """
-    To be called by map
-
-    :param args: ( g (name of the graph),
-
-    :return:
-    """
+    """To be called by map."""
     g, graph_path, dump_path, hasher, re_annotate, hash_table = args
+    if hash_table is None and _WORKER_VALID_HASHES is not None:
+        hash_table = _WORKER_VALID_HASHES
     try:
         dump_name = os.path.basename(g).split('.')[0] + "_annot.p"
         dump_full = os.path.join(dump_path, dump_name)
-        for processed in os.listdir(dump_path):
-            if processed.startswith(dump_name):
-                return 0, 0
+        if os.path.exists(dump_full):
+            return 0, 0
         if re_annotate:
-            graph = pickle.load(open(os.path.join(graph_path, g), 'rb'))['graph']
+            with open(os.path.join(graph_path, g), 'rb') as f:
+                graph = pickle.load(f)['graph']
         else:
             graph = load_json(os.path.join(graph_path, g))
         rings = build_ring_tree_from_graph(graph,
@@ -145,9 +152,8 @@ def annotate_one(args):
                                            hash_table=hash_table)
 
         if dump_path:
-            pickle.dump({'graph': graph,
-                         'rings': rings},
-                        open(dump_full, 'wb'))
+            with open(dump_full, 'wb') as f:
+                pickle.dump({'graph': graph, 'rings': rings}, f)
         return 0, g
     except Exception as e:
         print(e)
@@ -160,20 +166,12 @@ def annotate_all(dump_path='../data/annotated/sample_v2',
                  do_hash=True,
                  wl_hops=3,
                  graphlet_size=1,
-                 re_annotate=False):
+                 re_annotate=False,
+                 num_workers=None):
     """
     Routine for all files in a folder
-
-    :param dump_path:
-    :param graph_path:
-    :param parallel:
-
-    :return:
     """
-    try:
-        os.mkdir(dump_path)
-    except:
-        pass
+    os.makedirs(dump_path, exist_ok=True)
 
     if do_hash:
         print(">>> hashing graphlets.")
@@ -183,32 +181,39 @@ def annotate_all(dump_path='../data/annotated/sample_v2',
                                       graphlet_size=graphlet_size
                                       )
         print(f">>> found {len(hash_table)} graphlets.")
-        name = os.path.basename(dump_path)
-        pickle.dump((hasher.__dict__, hash_table),
-                    open(os.path.join(dump_path + "_hash.p"), 'wb'))
+        with open(os.path.join(dump_path + "_hash.p"), 'wb') as f:
+            pickle.dump((hasher.__dict__, hash_table), f)
+        valid_hashes = frozenset(hash_table.keys())
     else:
         hasher = None
-        hash_table = None
+        valid_hashes = None
 
-    graphs = os.listdir(graph_path)
+    # Pre-filter already processed files in O(N) once instead of O(N^2) os.listdir per worker
+    existing_out = set(os.listdir(dump_path))
+    graphs = [
+        g for g in os.listdir(graph_path)
+        if (os.path.basename(g).split('.')[0] + "_annot.p") not in existing_out
+    ]
     failed = 0
     print(">>> annotating all.")
     if parallel:
-        pool = mlt.Pool()
         print(">>> going parallel")
-        arguments = [(g, graph_path, dump_path, hasher, re_annotate, hash_table) for g in graphs]
-        for res in tqdm(pool.imap_unordered(annotate_one, arguments), total=len(graphs)):
-            if res[0]:
-                failed += 1
-                print(f'failed on {res[1]}, this is the {failed}-th one on {len(graphs)}')
+        # Broadcast only valid_hashes (frozenset of strings) ONCE via Pool initializer instead of
+        # pickling the entire NetworkX hash_table into every task tuple.
+        arguments = [(g, graph_path, dump_path, hasher, re_annotate, None) for g in graphs]
+        with mlt.Pool(processes=num_workers, initializer=_init_annotate_worker, initargs=(valid_hashes,)) as pool:
+            for res in tqdm(pool.imap_unordered(annotate_one, arguments), total=len(graphs)):
+                if res[0]:
+                    failed += 1
+                    print(f'failed on {res[1]}, this is the {failed}-th one on {len(graphs)}')
         print(f'failed on {(failed)} on {len(graphs)}')
         return failed
     for graph in tqdm(graphs, total=len(graphs)):
-        res = annotate_one((graph, graph_path, dump_path, hasher, re_annotate, hash_table))
+        res = annotate_one((graph, graph_path, dump_path, hasher, re_annotate, valid_hashes))
         if res[0]:
             failed += 1
             print(f'failed on {graph}, this is the {failed}-th one on {len(graphs)}')
-    pass
+    return failed
 
 
 if __name__ == '__main__':

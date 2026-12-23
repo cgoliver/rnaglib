@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from typing import Literal
+import torch
 from torch.utils.data import Dataset
 
 from rnaglib.config.data_release import DATA_VERSION
@@ -33,6 +34,41 @@ class RNADataset(Dataset):
 
     Once a dataset is built, you can save it, subset it and access its elements by name or by index.
 
+    Caching modes (opt-in; nothing is cached by default):
+    ----------------------------------------------------
+    - **Default (``in_memory=False, cache_representations=False``)**: Nothing is cached.
+      Each ``__getitem__`` call reads the graph from disk and runs transforms,
+      ``features_computer``, and ``representations`` from scratch. Lowest RAM usage and
+      safe with stochastic transforms.
+    - **Raw graphs only (``in_memory=True, cache_representations=False``)**: Raw
+      ``networkx`` graphs are loaded once into ``self.rnas`` (eliminating disk I/O and
+      JSON parsing), while transforms, features, and representations are recomputed on
+      every ``__getitem__``. Safe with stochastic transforms.
+    - **Full ``__getitem__`` caching (``cache_representations=True``)**: Lazily caches the
+      complete ``__getitem__`` output dictionary (computed representations **and** the raw
+      ``nx.Graph`` under ``"rna"``) in ``self._item_cache`` on first access. There is no
+      representation-only cache mode that drops ``"rna"``; retaining ``"rna"`` keeps full
+      compatibility with downstream ``RNADataset``/``Task`` utilities, with a memory
+      footprint of roughly ~375 KB per RNA (avoid on very large corpora such as the full
+      10k-RNA release).
+
+      When ``cache_representations=True``:
+
+      - Returned containers (``dict``, ``list``, ``tuple``), NumPy arrays, PyTorch
+        tensors, and PyG/DGL graph objects are copied/cloned on every access so callers
+        cannot corrupt cached entries. The raw ``nx.Graph`` under ``item["rna"]`` is
+        returned **by reference** (not deep-copied) and must be treated as **read-only**.
+      - Stochastic transforms (``Transform.is_stochastic = True``) are rejected with
+        ``ValueError`` because caching would freeze epoch-0 random outputs.
+      - The cache is automatically invalidated by ``add_representation()``,
+        ``remove_representation()``, ``add_feature()``, and ``to_memory()``, preserved
+        across ``subset()``, and can be cleared with ``clear_cache()`` or pre-populated
+        with ``warm_cache()``.
+      - Use ``num_workers=0`` in PyTorch ``DataLoader``. Setting ``num_workers > 0``
+        duplicates the cache across workers and pickles every batch (including ``"rna"``)
+        over IPC, which is typically much slower than ``num_workers=0`` even with
+        ``persistent_workers=True``.
+
     :param rnas: For use in memory, list of RNA objects represented as networkx graphs.
     :param dataset_path: If using filenames, this is the path to the folder containing the graphs to load.
     :param version: If using filenames, and no dataset_path is provided, this is the version of the RNA dataset
@@ -49,9 +85,9 @@ class RNADataset(Dataset):
         backbone and base pairs between the same two residues.
     :param transforms: An optional list of transforms to apply to rnas before calling the features computer and
         the representations in get_item
-    :param cache_representations: If True, the dictionary produced by ``__getitem__`` is kept in memory
-        after its first computation and returned directly on subsequent accesses, avoiding recomputing the
-        representations for RNAs that are read more than once (e.g. across training epochs).
+    :param cache_representations: Opt-in caching of the full ``__getitem__`` output dictionary
+        (computed representations and a read-only reference to ``"rna"``) after first access.
+        See *Caching modes* above for memory, mutation-safety, and ``num_workers=0`` notes.
     :param features_computer: A FeaturesComputer object, useful to transform raw RNA data into tensors.
     :param representations: List of :class:`~rnaglib.transforms.Representation` objects to
         apply to each item.
@@ -107,10 +143,12 @@ class RNADataset(Dataset):
         self.multigraph = multigraph
         self.version = version
 
-        # In-memory memoization of __getitem__ outputs, keyed by index. Lazily
-        # allocated on first access when enabled; None otherwise.
+        # Opt-in in-memory memoization of __getitem__ outputs, keyed by index.
+        # Lazily allocated on first access when enabled; None otherwise.
         self.cache_representations = cache_representations
         self._item_cache = None
+        if self.cache_representations:
+            self._validate_cacheable_transforms()
 
         assert extension in {".json", ".p"}
         self.extension = extension
@@ -196,6 +234,70 @@ class RNADataset(Dataset):
         else:
             self.representations = representations
 
+    def _validate_cacheable_transforms(self):
+        stochastic = [t for t in self.transforms if getattr(t, "is_stochastic", False)]
+        if stochastic:
+            names = ", ".join(type(t).__name__ for t in stochastic)
+            raise ValueError(
+                f"Cannot enable cache_representations=True with stochastic transforms ({names}); "
+                "cached items would freeze epoch-0 random outputs."
+            )
+
+    @classmethod
+    def _copy_cached_value(cls, value):
+        """Copy mutable containers, NumPy arrays, PyTorch tensors, and PyG/DGL graph
+        objects while leaving raw ``nx.Graph`` instances shared by reference."""
+        if isinstance(value, nx.Graph):
+            return value
+        if isinstance(value, torch.Tensor):
+            return value.clone()
+        if isinstance(value, np.ndarray):
+            return value.copy()
+        if isinstance(value, dict):
+            return {k: cls._copy_cached_value(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [cls._copy_cached_value(v) for v in value]
+        if isinstance(value, tuple):
+            return tuple(cls._copy_cached_value(v) for v in value)
+        # Handles PyG Data / HeteroData and DGLGraph without requiring optional imports.
+        clone_fn = getattr(value, "clone", None)
+        if callable(clone_fn):
+            return clone_fn()
+        return value
+
+    @classmethod
+    def _copy_cached_item(cls, entry: dict) -> dict:
+        """Return a safe copy of a cached ``__getitem__`` output.
+
+        Containers, arrays, tensors, and PyG/DGL graph objects are copied/cloned so
+        callers (e.g. ``Collater`` or in-place tensor ops) cannot mutate stored cache
+        entries. Raw ``nx.Graph`` objects (such as ``entry["rna"]``) are returned by
+        reference and must be treated as read-only.
+        """
+        return {k: cls._copy_cached_value(v) for k, v in entry.items()}
+
+    def clear_cache(self):
+        """Invalidate any memoized __getitem__ entries."""
+        self._item_cache = None
+
+    def warm_cache(self):
+        """Eagerly populate the representation cache in-process (useful before training)."""
+        if not self.cache_representations:
+            self._validate_cacheable_transforms()
+            self.cache_representations = True
+        for i in range(len(self)):
+            self.__getitem__(i)
+
+    def _load_raw_graph(self, idx: int):
+        """Load the raw networkx graph for index ``idx`` without running representations or touching _item_cache."""
+        rna_name = self.all_rnas.inv[idx]
+        if self.in_memory:
+            return self.rnas[idx]
+        nx_path = Path(self.dataset_path) / f"{rna_name}{self.extension}"
+        rna_graph = load_graph(str(nx_path), multigraph=self.multigraph)
+        rna_graph.name = rna_name
+        return rna_graph
+
     def __len__(self):
         """Return the length of the current dataset."""
         return len(self.all_rnas)
@@ -207,16 +309,16 @@ class RNADataset(Dataset):
 
         :param idx: Index of dataset item to fetch.
         """
-        if idx >= len(self):
+        n = len(self)
+        if idx < 0 or idx >= n:
             raise IndexError
 
         if self.cache_representations:
             if self._item_cache is None:
-                self._item_cache = [None] * len(self)
+                self._validate_cacheable_transforms()
+                self._item_cache = [None] * n
             if self._item_cache[idx] is not None:
-                # Shallow copy so consumers that pop keys off the mapping
-                # (e.g. the collater) don't mutate the stored entry.
-                return dict(self._item_cache[idx])
+                return self._copy_cached_item(self._item_cache[idx])
 
         # Recover rna name from passed index.
         rna_name = self.all_rnas.inv[idx]
@@ -251,7 +353,7 @@ class RNADataset(Dataset):
 
         if self.cache_representations:
             self._item_cache[idx] = rna_dict
-            return dict(rna_dict)
+            return self._copy_cached_item(rna_dict)
         return rna_dict
 
     def get_by_name(self, rna_name):
@@ -273,6 +375,7 @@ class RNADataset(Dataset):
             for rna, name in zip(self.rnas, self.all_rnas, strict=False):
                 rna.name = name
             self.in_memory = True
+            self.clear_cache()
 
     def check_consistency(self):
         """Make sure all RNAs actually present when in_memory is true."""
@@ -335,6 +438,7 @@ class RNADataset(Dataset):
             print(f"Removing old representations of {to_remove} from existing representation to avoid clash")
             self.representations = [repr for repr in self.representations if not repr.name in to_remove]
         self.representations.extend(representations)
+        self.clear_cache()
 
     def remove_representation(self, names):
         """Removes specified representation."""
@@ -343,6 +447,7 @@ class RNADataset(Dataset):
             self.representations = [
                 representation for representation in self.representations if representation.name != name
             ]
+        self.clear_cache()
 
     def add_feature(
             self,
@@ -367,8 +472,8 @@ class RNADataset(Dataset):
         custom_encoders = {} if custom_encoders is None else custom_encoders
         # using an existing key in the RNA dictionary as feature
         if isinstance(feature, Transform):
-            # check if transform has already been applied
-            g = self[0]["rna"]
+            # Inspect raw graph directly without running representations or populating _item_cache
+            g = self._load_raw_graph(0)
             node = next(iter(g.nodes))
             feature_exists = False
             if feature_level == "residue" and g.nodes[node].get(feature.name) is not None:
@@ -389,6 +494,7 @@ class RNADataset(Dataset):
             input_feature=is_input,
             custom_encoders=custom_encoders,
         )
+        self.clear_cache()
 
     def subset(self, list_of_ids=None, list_of_names=None):
         """Create another dataset with only the specified graphs.
@@ -401,32 +507,39 @@ class RNADataset(Dataset):
         assert list_of_ids is None or list_of_names is None
 
         if list_of_names is not None:
-            existing_names = set(self.all_rnas.keys())
-            list_of_ids = [self.all_rnas[name] for name in list_of_names if name in existing_names]
+            list_of_ids = [self.all_rnas[name] for name in list_of_names if name in self.all_rnas]
         else:
-            existing_ids = set(self.all_rnas.values())
-            list_of_ids = [id_rna for id_rna in list_of_ids if id_rna in existing_ids]
+            list_of_ids = [id_rna for id_rna in list_of_ids if id_rna in self.all_rnas.inv]
 
-        # Copy existing dataset, avoid expensive deep copy of rnas if in memory
-        # and of any memoized items (the subset re-indexes and starts empty).
-        temp = self.rnas
+        # Copy existing dataset without deep-copying heavy rnas, cached items, or distance matrices.
+        temp_rnas = self.rnas
         temp_cache = self._item_cache
+        temp_distances = self.distances_
         self.rnas = None
         self._item_cache = None
-        subset = copy.deepcopy(self)
-        self.rnas = temp
-        self._item_cache = temp_cache
+        self.distances_ = None
+        try:
+            subset = copy.deepcopy(self)
+        finally:
+            self.rnas = temp_rnas
+            self._item_cache = temp_cache
+            self.distances_ = temp_distances
 
         # Subset the bidict of names and the rna if in_memory
         if self.in_memory:
             subset.rnas = [self.rnas[i] for i in list_of_ids]
+        if temp_cache is not None and self.cache_representations:
+            subset._item_cache = [temp_cache[i] for i in list_of_ids]
         subset_names = [self.all_rnas.inv[i] for i in list_of_ids]
         subset.all_rnas = bidict({rna: i for i, rna in enumerate(subset_names)})
 
-        # Update the distance matrices
-        if self.distances is not None:
-            for distance_name in self.distances:
-                subset.add_distance(distance_name, self.distances[distance_name][np.ix_(list_of_ids, list_of_ids)])
+        # Update the distance matrices (read once from self, assign directly so subset never re-loads distances.npz)
+        parent_distances = self.distances
+        if parent_distances is not None:
+            idx_grid = np.ix_(list_of_ids, list_of_ids)
+            subset.distances_ = {
+                distance_name: mat[idx_grid] for distance_name, mat in parent_distances.items()
+            }
         return subset
 
     def save(self, dump_path, *, recompute=False, verbose=True):

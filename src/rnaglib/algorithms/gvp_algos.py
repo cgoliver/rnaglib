@@ -322,35 +322,35 @@ def normalize(tensor, dim=-1):
     return torch.nan_to_num(
         torch.div(tensor, torch.linalg.norm(tensor, dim=dim, keepdim=True)))
 
+_PURINE_CODES = frozenset(("A", "G", "a", "g"))
+
+
 def get_backbone_coords(graph, node_map, pyrimidine_bb_indices, purine_bb_indices, fill_value=1e-5):
-    """Extract coordinates of the selected backbone atom beads """
-    all_bb_atom_coords = []
-    all_mask_coords = []
+    """Extract coordinates of the selected backbone atom beads in a single vectorized pass."""
+    nodes = list(node_map.keys())
+    n_nodes = len(nodes)
+    n_atoms = len(purine_bb_indices)
+    if n_nodes == 0:
+        return torch.empty((0, n_atoms, 3), dtype=torch.float32), torch.empty((0,), dtype=torch.bool)
 
-    for purine_atom, pyrimidine_atom in zip(purine_bb_indices, pyrimidine_bb_indices):
-        atom_coords_list = []
-        atom_mask_coords = []
-        for n in node_map.keys():
-            if  graph.nodes()[n]['nt_code'] in ["A","G","a","g"]:
-                atom = purine_atom
+    coords_arr = np.full((n_nodes, n_atoms, 3), fill_value, dtype=np.float32)
+    valid_mask = np.ones(n_nodes, dtype=bool)
+    nodes_dict = graph._node
+    atom_pairs = [(f"xyz_{p}", f"xyz_{y}") for p, y in zip(purine_bb_indices, pyrimidine_bb_indices)]
+
+    for i, n in enumerate(nodes):
+        attrs = nodes_dict[n]
+        is_purine = attrs["nt_code"] in _PURINE_CODES
+        for a_idx, (p_key, y_key) in enumerate(atom_pairs):
+            c = attrs[p_key if is_purine else y_key]
+            if c is not None:
+                coords_arr[i, a_idx, 0] = c[0]
+                coords_arr[i, a_idx, 1] = c[1]
+                coords_arr[i, a_idx, 2] = c[2]
             else:
-                atom = pyrimidine_atom
-            coords = graph.nodes()[n][f'xyz_{atom}']
-            if coords is not None:
-                atom_coords_list.append(torch.as_tensor(coords))
-                atom_mask_coords.append(torch.tensor(0))
-            else:
-                atom_coords_list.append(fill_value*torch.ones(3))
-                atom_mask_coords.append(torch.tensor(1))
+                valid_mask[i] = False
 
-        atom_coords = torch.stack(atom_coords_list)
-        all_bb_atom_coords.append(atom_coords)
-        mask_coords = torch.stack(atom_mask_coords)
-        all_mask_coords.append(mask_coords)
-        
-    mask_valid_coords = torch.stack(all_mask_coords, dim = 1).sum(axis=1)==0
-
-    return torch.stack(all_bb_atom_coords, dim = 1), mask_valid_coords
+    return torch.from_numpy(coords_arr), torch.from_numpy(valid_mask)
 
 def tuple_sum(*args):
     '''

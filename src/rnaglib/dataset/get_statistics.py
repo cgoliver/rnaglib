@@ -125,25 +125,42 @@ def get_all_annots(graph_dir, counter=False, dump_name="all_annots.json"):
     i = 0
     for graph_name in tqdm(sorted(os.listdir(graph_dir))):
         i += 1
-        graph = os.path.join(graph_dir, graph_name)
-        graph = load_json(graph)
-        graph_dict = graph_to_dict(graph, counter=counter)
-        for key, value in graph_dict.items():
+        graph_path = os.path.join(graph_dir, graph_name)
+        with open(graph_path) as f:
+            js_graph = json.load(f)
+        # Scan raw JSON nodes/links directly (bypasses NetworkX MultiDiGraph construction),
+        # stripping structural node-link keys and preserving "node_"/"edge_" prefixes.
+        _node_struct = {"id"}
+        _edge_struct = {"source", "target", "key"}
+        dict_nodes = {
+            n.get("id", idx): {k: v for k, v in n.items() if k not in _node_struct}
+            for idx, n in enumerate(js_graph.get("nodes", []))
+        }
+        links = js_graph.get("links") or js_graph.get("edges", [])
+        dict_edges = {
+            (e.get("source"), e.get("target")): {k: v for k, v in e.items() if k not in _edge_struct}
+            for e in links
+        }
+        node_key_dict = process_graph_dict(dict_nodes, prepend="node", counter=counter)
+        edge_key_dict = process_graph_dict(dict_edges, prepend="edge", counter=counter)
+        node_key_dict.update(edge_key_dict)
+        for key, value in node_key_dict.items():
             if counter:
                 for inner_key, inner_value in value.items():
                     dict_all[key][inner_key] += inner_value
             else:
-                dict_all[key] = dict_all[key].union(value)
-        # if i > 20: break
+                dict_all[key].update(value)
     if counter:
         # Cast as a dict of dict
         for key, dict_value in dict_all.items():
             dict_all[key] = dict(dict_value)
         dict_all = dict(dict_all)
-        pickle.dump(dict_all, open(dump_name, "wb"))
+        with open(dump_name, "wb") as f:
+            pickle.dump(dict_all, f)
     else:
         dict_all = {key: list(value) for key, value in dict_all.items()}
-        json.dump(dict_all, open(dump_name, "w"))
+        with open(dump_name, "w") as f:
+            json.dump(dict_all, f)
     return dict_all
 
 

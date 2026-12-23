@@ -50,9 +50,12 @@ def calculate_balance_metrics(
     label_errors = []
     per_split_label_errors = [[] for _ in range(3)]
 
+    # Precompute cluster -> index map once (avoids O(L * K^2) clusters.index() scans)
+    cluster_to_idx = {tuple(c): idx for idx, c in enumerate(clusters)}
+
     # Calculate size deviations
     for split_idx, split in enumerate(splits):
-        actual_size = sum(cluster_sizes[clusters.index(cluster)] for cluster in split)
+        actual_size = sum(cluster_sizes[cluster_to_idx[tuple(cluster)]] for cluster in split)
         if target_sizes[split_idx] > 0:
             relative_error = abs(actual_size - target_sizes[split_idx]) / target_sizes[split_idx]
             size_errors.append(relative_error)
@@ -63,7 +66,7 @@ def calculate_balance_metrics(
         label_total = sum(counter[label] for counter in cluster_counters)
         if label_total > 0:
             for split_idx, split in enumerate(splits):
-                split_count = sum(cluster_counters[clusters.index(cluster)][label] for cluster in split)
+                split_count = sum(cluster_counters[cluster_to_idx[tuple(cluster)]][label] for cluster in split)
                 target_count = label_total * split_ratios[split_idx]
                 if target_count > 0:
                     relative_error = abs(split_count - target_count) / target_count

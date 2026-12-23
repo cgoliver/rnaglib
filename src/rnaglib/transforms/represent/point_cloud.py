@@ -39,28 +39,34 @@ def get_point_cloud_dict(rna_graph, features_dict, sort=False, coord_key=None):
     :return: Dictionary containing stacked point cloud coordinates, features, targets, and node IDs.
     """
     node_names = []
-    res_dict = {'point_cloud_coords': []}
-    if "nt_features" in features_dict:
-        res_dict['point_cloud_feats'] = []
-    if "nt_targets" in features_dict:
-        res_dict['point_cloud_targets'] = []
+    coords_list = []
+    has_feats = "nt_features" in features_dict
+    has_targets = "nt_targets" in features_dict
+    feats_list = [] if has_feats else None
+    targets_list = [] if has_targets else None
+    nt_feats = features_dict["nt_features"] if has_feats else None
+    nt_targets = features_dict["nt_targets"] if has_targets else None
 
     node_iterator = rna_graph.nodes.data()
     node_iterator = sorted(node_iterator) if sort else node_iterator
     for node, attrs in node_iterator:
         node_names.append(node)
-        node_coords = _extract_node_coords(attrs, coord_key=coord_key)
-        node_coords = torch.as_tensor(np.array(node_coords, dtype=float))
-        res_dict['point_cloud_coords'].append(node_coords)
-        if "nt_features" in features_dict:
-            res_dict['point_cloud_feats'].append(features_dict['nt_features'][node])
-        if "nt_targets" in features_dict:
-            res_dict['point_cloud_targets'].append(features_dict['nt_targets'][node])
+        coords_list.append(_extract_node_coords(attrs, coord_key=coord_key))
+        if has_feats:
+            feats_list.append(nt_feats[node])
+        if has_targets:
+            targets_list.append(nt_targets[node])
 
-    # for key, value in res_dict.items():
-    #     print(key, [val.shape for val in value])
-    stacked_res_dict = {key: torch.stack(value, dim=0) for key, value in res_dict.items()}
-    stacked_res_dict['point_cloud_nodes'] = node_names
+    stacked_res_dict = {
+        "point_cloud_coords": torch.from_numpy(np.asarray(coords_list, dtype=np.float64))
+        if coords_list
+        else torch.empty((0, 3), dtype=torch.float64),
+    }
+    if has_feats:
+        stacked_res_dict["point_cloud_feats"] = torch.stack(feats_list, dim=0)
+    if has_targets:
+        stacked_res_dict["point_cloud_targets"] = torch.stack(targets_list, dim=0)
+    stacked_res_dict["point_cloud_nodes"] = node_names
     return stacked_res_dict
 
 
